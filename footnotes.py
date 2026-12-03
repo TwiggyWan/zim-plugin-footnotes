@@ -31,10 +31,7 @@ from collections import namedtuple
 from contextlib import contextmanager
 from enum import Enum
 
-from gi.repository import GLib
-from gi.repository import GObject
-from gi.repository import Gtk
-from gi.repository import Gdk
+from gi.repository import GLib, GObject, Gtk, Gdk
 
 from zim.actions import action
 from zim.formats import get_format
@@ -64,6 +61,13 @@ from zim.gui.widgets import BOTTOM_PANE, PANE_POSITIONS, WindowSidePaneWidget, S
 #                 so the Table of Contents plugin ignores it
 #   note       ── anchor "fn-N" + superscript backlink to "#fnref-N" + body
 #
+# A note cited more than once, Wikipedia style: every citation shows the
+# same number, the k-th has anchor "fnref-N-k", and the note head links
+# back to each citation with a letter:
+#
+#   claim{{id: fnref-1}}^{[[#fn-1|1]]} ... again{{id: fnref-1-2}}^{[[#fn-1|1]]}
+#   {{id: fn-1}}^{1 [[#fnref-1|a]] [[#fnref-1-2|b]]} The note body
+#
 # Callers work with labels ("1", "2", ...) and parse trees; iterators,
 # anchors and link tags stay inside this region.
 
@@ -75,11 +79,13 @@ WIKI = 'wiki'
 HIDDEN_TAG = 'zim-footnotes-hidden'
 NEW_LABEL = 'new' # placeholder label until renumbering
 SEPARATOR = '\u200b' # zero width space, see _separate_anchors()
+SUP_TAG = 'style-sup' # zim's superscript text tag
 
-_REF_ANCHOR_RE = re.compile('^' + REF_PREFIX + r'(\w+)$')
+# "fnref-3" or "fnref-3-2": label "3", optional citation index
+_REF_ANCHOR_RE = re.compile('^' + REF_PREFIX + r'(\w+)(?:-\d+)?$')
 _NOTE_ANCHOR_RE = re.compile('^' + NOTE_PREFIX + r'(\w+)$')
 _REF_HREF_RE = re.compile('^#' + NOTE_PREFIX + r'(\w+)$')
-_BACKLINK_HREF_RE = re.compile('^#' + REF_PREFIX + r'(\w+)$')
+_BACKLINK_HREF_RE = re.compile('^#' + REF_PREFIX + r'(\w+)(?:-\d+)?$')
 
 
 class Section(Enum):
@@ -89,10 +95,13 @@ class Section(Enum):
 
 
 # Offsets, not iters: iters die on every buffer change
-_Ref = namedtuple('_Ref', 'label start end anchor')
-	# start/end: superscript link; anchor: offset of "fnref" anchor or None
-_Note = namedtuple('_Note', 'label start body end')
-	# start: line start; body: first body char; end: chunk end (excl. "\n")
+_Ref = namedtuple('_Ref', 'label start end anchor name')
+	# start/end: superscript link; anchor: offset of "fnref" anchor or None;
+	# name: that anchor's name, e.g. "fnref-3-2"
+_Note = namedtuple('_Note', 'label start body end backlinks')
+	# start: line start; body: first body char; end: chunk end (excl. "\n");
+	# backlinks: hrefs in the head, e.g. ("#fnref-3", "#fnref-3-2")
+_Anchor = namedtuple('_Anchor', 'offset label name')
 
 
 def label_from_href(href):
@@ -102,13 +111,18 @@ def label_from_href(href):
 
 
 def label_from_backlink(href):
-	'''Return the label for a note backlink like "#fnref-3", else C{None}'''
+	'''Return the label for a note backlink like "#fnref-3" or
+	"#fnref-3-2", else C{None}
+	'''
 	match = _BACKLINK_HREF_RE.match(href or '')
 	return match.group(1) if match else None
 
 
-def ref_anchor(label):
-	return REF_PREFIX + label
+def ref_anchor(label, index=1):
+	'''Anchor of the C{index}-th citation of C{label}: "fnref-3", "fnref-3-2"'''
+	if index == 1:
+		return REF_PREFIX + label
+	return '%s%s-%d' % (REF_PREFIX, label, index)
 
 
 def note_anchor(label):
@@ -123,9 +137,29 @@ def _ref_link_markup(label):
 	return '^{[[#%s|%s]]}' % (note_anchor(label), label)
 
 
-def _note_markup(label, body):
-	head = '{{id: %s}}^{[[#%s|%s]]}' % (note_anchor(label), ref_anchor(label), label)
-	return head + (' ' + body if body else '') + '\n'
+def _backlink_text(index):
+	'''Wikipedia style letter for the C{index}-th citation: a, b, ... z, aa'''
+	text = ''
+	while index > 0:
+		index, rest = divmod(index - 1, 26)
+		text = chr(ord('a') + rest) + text
+	return text
+
+
+def _backlinks(label, cites):
+	'''Hrefs of the note head for C{cites} citations; one at least'''
+	return tuple('#' + ref_anchor(label, i) for i in range(1, max(cites, 1) + 1))
+
+
+def _note_markup(label, body, backlinks):
+	'''Note line; the head is "¹" for one citation, "¹ ᵃ ᵇ" for more'''
+	if len(backlinks) == 1:
+		head = '^{[[%s|%s]]}' % (backlinks[0], label)
+	else:
+		links = ' '.join('[[%s|%s]]' % (href, _backlink_text(i)) for i, href in enumerate(backlinks, 1))
+		head = '^{%s %s}' % (label, links)
+
+	return '{{id: %s}}' % note_anchor(label) + head + (' ' + body if body else '') + '\n'
 
 
 def _parse(text):
@@ -204,6 +238,23 @@ class FootnoteModel(object):
 
 		buffer = self._buffer
 		return buffer.get_iter_at_offset(refs[0].start), buffer.get_iter_at_offset(refs[0].end)
+
+	def citation_bounds(self, backlink):
+		'''(start, end) iters of the citation a note backlink like
+		"#fnref-3-2" points to, else C{None}. Falls back to the first
+		citation of the label while anchors are not renumbered yet.
+		'''
+		buffer = self._buffer
+		for ref in self._refs():
+			if ref.name is not None and '#' + ref.name == backlink:
+				return buffer.get_iter_at_offset(ref.start), buffer.get_iter_at_offset(ref.end)
+
+		label = label_from_backlink(backlink)
+		return self.ref_bounds(label) if label is not None else None
+
+	def has_refs(self, start, end):
+		'''Whether a reference link starts between iters C{start} and C{end}'''
+		return any(label_from_href(href) for s, e, href in self._iter_links(start, end))
 
 	def body_tree(self, label):
 		'''Parse tree of the note body for C{label}, else C{None}'''
@@ -376,7 +427,7 @@ class FootnoteModel(object):
 		refs = self._refs()
 		referenced = {ref.label for ref in refs}
 		used = {ref.anchor for ref in refs}
-		strays = [offset for offset, label in self._ref_anchors() if offset not in used]
+		strays = [a.offset for a in self._ref_anchors() if a.offset not in used]
 		orphans = [note for note in self._notes() if note.label not in referenced]
 
 		# Notes sit after the anchors: delete them first, both last to first
@@ -400,41 +451,41 @@ class FootnoteModel(object):
 		refs = self._refs()
 		notes = self._notes()
 
-		# Fast path, runs on every save: already numbered 1..N
-		expected = [str(i) for i in range(1, len(refs) + 1)]
-		if [r.label for r in refs] == expected \
-		and [n.label for n in notes] == expected \
-		and all(r.anchor is not None for r in refs):
-			return {label: label for label in expected}
+		# Number notes by their first citation; a repeated label (e.g. a
+		# copy-pasted reference) cites the same note again
+		mapping = {}
+		cites = {}
+		new_refs = [] # (ref, label, citation index)
+		for ref in refs:
+			label = mapping.setdefault(ref.label, str(len(mapping) + 1))
+			cites[label] = cites.get(label, 0) + 1
+			new_refs.append((ref, label, cites[label]))
 
-		current = [(note.label, self._body_text(note)) for note in notes]
+		refs_ok = all(ref.label == label and ref.name == ref_anchor(label, index) for ref, label, index in new_refs)
+
+		# Fast path, runs on every save: numbers, anchors, backlinks in order
+		expected = [(label, _backlinks(label, cites[label])) for label in mapping.values()]
+		if refs_ok and [(n.label, n.backlinks) for n in notes] == expected:
+			return mapping
+
+		current = [(note.label, self._body_text(note), note.backlinks) for note in notes]
 
 		bodies = {}
-		for label, body in current:
+		for label, body, backlinks in current:
 			bodies.setdefault(label, body)
 
-		# Number refs in order; a duplicated label gets a copy of the body
-		mapping = {}
-		new_refs = []
-		new_notes = []
-		for ref in refs:
-			label = str(len(new_refs) + 1)
-			mapping.setdefault(ref.label, label)
-			new_refs.append((ref, label))
-			new_notes.append((label, bodies.get(ref.label, '')))
+		new_notes = [(new, bodies.get(old, ''), _backlinks(new, cites[new])) for old, new in mapping.items()]
 
 		# Unreferenced notes go last
-		referenced = {ref.label for ref in refs}
-		for old, body in current:
+		referenced = set(mapping)
+		for old, body, backlinks in current:
 			if old in referenced:
 				continue
 			label = str(len(new_notes) + 1)
 			mapping.setdefault(old, label)
-			new_notes.append((label, body))
+			new_notes.append((label, body, _backlinks(label, 0)))
 
-		unchanged = all(ref.label == label and ref.anchor is not None for ref, label in new_refs) \
-			and current == new_notes
-		if unchanged:
+		if refs_ok and current == new_notes:
 			return mapping
 
 		# Notes first: they sit after the refs, ref offsets stay valid.
@@ -443,8 +494,8 @@ class FootnoteModel(object):
 			if new_notes:
 				self._ensure_section()
 			self._write_notes(notes, new_notes)
-			for ref, label in reversed(new_refs):
-				self._write_ref(ref, label)
+			for ref, label, index in reversed(new_refs):
+				self._write_ref(ref, label, index)
 
 		return mapping
 
@@ -498,13 +549,13 @@ class FootnoteModel(object):
 				break
 
 	def _ref_anchors(self):
-		'''(offset, label) of "fnref" anchors in the page body'''
+		'''L{_Anchor}s of "fnref" anchors in the page body'''
 		buffer = self._buffer
 		anchors = []
 		for iter, name in buffer.iter_anchors_for_range(buffer.get_start_iter(), self._body_end()):
 			match = _REF_ANCHOR_RE.match(name)
 			if match:
-				anchors.append((iter.get_offset(), match.group(1)))
+				anchors.append(_Anchor(iter.get_offset(), match.group(1), name))
 		return anchors
 
 	def _refs(self):
@@ -520,19 +571,20 @@ class FootnoteModel(object):
 			if label is None:
 				continue
 			anchor = self._anchor_before(anchors, lstart, label)
-			refs.append(_Ref(label, lstart.get_offset(), lend.get_offset(), anchor))
+			offset, name = (anchor.offset, anchor.name) if anchor else (None, None)
+			refs.append(_Ref(label, lstart.get_offset(), lend.get_offset(), offset, name))
 
 		return refs
 
 	def _anchor_before(self, anchors, link_start, label):
-		'''Offset of the "fnref" anchor for C{label} on the same line
-		just before C{link_start}, else C{None}
+		'''The "fnref" L{_Anchor} for C{label} on the same line just
+		before C{link_start}, else C{None}
 		'''
 		line_start = link_start.copy()
 		line_start.set_line_offset(0)
 		lo, hi = line_start.get_offset(), link_start.get_offset()
 
-		candidates = [o for o, name in anchors if lo <= o < hi and name == label]
+		candidates = [a for a in anchors if lo <= a.offset < hi and a.label == label]
 		return candidates[-1] if candidates else None
 
 	def _notes(self):
@@ -555,7 +607,7 @@ class FootnoteModel(object):
 		notes = []
 		for i, (line, label) in enumerate(starts):
 			start = buffer.get_iter_at_line(line)
-			body = self._skip_backlink(start)
+			body, backlinks = self._skip_head(start)
 
 			if i + 1 < len(starts):
 				end = buffer.get_iter_at_line(starts[i + 1][0])
@@ -565,26 +617,33 @@ class FootnoteModel(object):
 				if end.get_offset() > body.get_offset() and end.starts_line():
 					end.backward_char()
 
-			notes.append(_Note(label, start.get_offset(), body.get_offset(), end.get_offset()))
+			notes.append(_Note(label, start.get_offset(), body.get_offset(), end.get_offset(), backlinks))
 
 		return notes
 
-	def _skip_backlink(self, line_start):
-		'''Iter after anchor, backlink and one space of a note line'''
+	def _skip_head(self, line_start):
+		'''(iter after anchor, head and one space of a note line, backlink
+		hrefs of the head). The head is the superscript right after the
+		anchor, "¹" or "¹ ᵃ ᵇ"; without backlinks in it, it is body text.
+		'''
 		buffer = self._buffer
 		iter = line_start.copy()
 		iter.forward_char() # anchor
 
-		# Only a link back to "#fnref-N"; the body may start with a link
-		data = buffer.get_link_data(iter)
-		if data and data['href'].startswith('#' + REF_PREFIX):
-			tag = buffer.get_link_tag(iter)
-			iter = buffer.get_tag_bounds(iter, tag)[1]
+		end = iter.copy()
+		sup = buffer.get_tag_table().lookup(SUP_TAG)
+		if sup is not None and iter.has_tag(sup):
+			end.forward_to_tag_toggle(sup)
+
+		links = self._iter_links(iter, end)
+		backlinks = tuple(href for s, e, href in links if label_from_backlink(href) is not None)
+		if backlinks:
+			iter = end
 
 		if iter.get_char() == ' ':
 			iter.forward_char()
 
-		return iter
+		return iter, backlinks
 
 	def _body_text(self, note):
 		buffer = self._buffer
@@ -626,7 +685,7 @@ class FootnoteModel(object):
 	def _write_notes(self, notes, new_notes):
 		'''Replace all note chunks with C{new_notes}, keep the preamble'''
 		buffer = self._buffer
-		text = ''.join(_note_markup(label, body) for label, body in new_notes)
+		text = ''.join(_note_markup(label, body, backlinks) for label, body, backlinks in new_notes)
 
 		if notes:
 			start = buffer.get_iter_at_offset(notes[0].start)
@@ -648,7 +707,7 @@ class FootnoteModel(object):
 		'''
 		buffer = self._buffer
 		offsets = []
-		for offset, label in self._ref_anchors():
+		for offset, label, name in self._ref_anchors():
 			if offset == 0:
 				continue
 			if buffer.get_link_tag(buffer.get_iter_at_offset(offset - 1)) is not None:
@@ -673,21 +732,24 @@ class FootnoteModel(object):
 
 		self._buffer.delete(start, self._buffer.get_end_iter())
 
-	def _write_ref(self, ref, label):
-		'''Rewrite link and anchor of C{ref} as C{label}'''
+	def _write_ref(self, ref, label, index):
+		'''Rewrite link and anchor of C{ref} as the C{index}-th citation
+		of C{label}
+		'''
+		name = ref_anchor(label, index)
 		if ref.label != label or ref.anchor is None:
 			self._delete(ref.start, ref.end)
 			self._insert_markup(ref.start, _ref_link_markup(label))
 
 		if ref.anchor is None:
-			self._insert_markup(ref.start, '{{id: %s}}' % ref_anchor(label))
+			self._insert_markup(ref.start, '{{id: %s}}' % name)
 			return
 
-		if ref.label == label:
+		if ref.name == name:
 			return
 
 		self._delete(ref.anchor, ref.anchor + 1)
-		self._insert_markup(ref.anchor, '{{id: %s}}' % ref_anchor(label))
+		self._insert_markup(ref.anchor, '{{id: %s}}' % name)
 
 	def _insert_markup(self, offset, text):
 		'''Insert wiki C{text} at C{offset}, ignoring formatting at the
@@ -999,6 +1061,7 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._popover_text = None
 		self._balloon_active = False # last focus: balloon (True) or page
 		self._save_hook = None
+		self._inserts = [] # (interactive, start offset) of running tree inserts
 
 		self.pane = FootnotesPane(pageview)
 		self.connectto(self.pane.view, 'edited', self.on_pane_edited)
@@ -1090,7 +1153,10 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._buffer_handlers = (
 			buffer.connect('changed', lambda b: self._schedule_refresh()),
 			buffer.connect_after('mark-set', self.on_mark_set),
+			buffer.connect('begin-insert-tree', self.on_begin_insert_tree),
+			buffer.connect_after('end-insert-tree', self.on_end_insert_tree),
 		)
+		self._inserts = []
 		self._pane_text = _UNSYNCED
 		self._refresh()
 
@@ -1108,6 +1174,30 @@ class FootnotesPageViewExtension(PageViewExtension):
 				self._model.buffer.disconnect(handler)
 		self._buffer_handlers = ()
 		self._model = None
+
+	def on_begin_insert_tree(self, buffer, interactive):
+		self._inserts.append((interactive, buffer.get_insert_iter().get_offset()))
+
+	def on_end_insert_tree(self, buffer):
+		'''A pasted reference cites its note again: renumber right away,
+		inside the paste's undo step, so the note gets its new backlink.
+
+		Runs after the undo stack recorded the paste (both connect after,
+		the undo stack first). Skips nested inserts, e.g. renumber's own,
+		and undo/redo replays.
+		'''
+		if not self._inserts:
+			return
+
+		interactive, start = self._inserts.pop()
+		if not interactive or self._inserts or buffer.undostack.block_count > 0:
+			return
+
+		model = self._model
+		if model is None or not model.has_refs(buffer.get_iter_at_offset(start), buffer.get_insert_iter()):
+			return
+
+		model.renumber()
 
 	def _schedule_refresh(self):
 		# Coalesce bursts of changes (e.g. paste, undo) into one refresh
@@ -1232,18 +1322,17 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._pane_text = self._model.notes_text() # no reload of own edit
 
 	def on_note_link_clicked(self, view, link):
-		'''Backlinks jump to the reference, other links open as usual'''
+		'''Backlinks jump to their citation, other links open as usual'''
 		href = link['href'] if isinstance(link, dict) else link
-		label = label_from_backlink(href)
-		if label is None:
+		if label_from_backlink(href) is None:
 			self.pageview.activate_link(link)
 			return
 
-		self.goto_ref(label)
+		self.goto_ref(href)
 
-	def goto_ref(self, label):
-		'''Scroll the editor to the reference for C{label}'''
-		bounds = self._model.ref_bounds(label) if self._model else None
+	def goto_ref(self, backlink):
+		'''Scroll the editor to the citation C{backlink} points to'''
+		bounds = self._model.citation_bounds(backlink) if self._model else None
 		if bounds is None:
 			return
 

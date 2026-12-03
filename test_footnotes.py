@@ -39,7 +39,18 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 {{id: fn-1}}^{[[#fnref-1|1]]} Note two
 '''
 
-RULE_IN_NOTE = TWO_FOOTNOTES + '--------------------\n' # rule line ends note 2
+# Wikipedia style: a second citation of note 1, backlinks "a" and "b"
+CITED_TWICE = '''\
+First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim{{id: fnref-1-2}}^{[[#fn-1|1]]}.
+
+{{id: footnotes}}**Footnotes**
+{{id: fn-1}}^{1 [[#fnref-1|a]] [[#fnref-1-2|b]]} Note **one**
+'''
+
+# Citation 1 copy-pasted after "second claim", before any refresh
+PASTED_TWICE = ONE_FOOTNOTE.replace('second claim.', 'second claim{{id: fnref-1}}^{[[#fn-1|1]]}.')
+
+RULE_IN_NOTE =TWO_FOOTNOTES + '--------------------\n' # rule line ends note 2
 
 
 def dump(buffer):
@@ -310,9 +321,64 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 		self.assertFalse(buffer.get_modified())
 
+	def testRepeatCitationSharesNote(self):
+		model, buffer = self.setUpModel(PASTED_TWICE)
 
-from gi.repository import Gdk
-from gi.repository import Gtk
+		model.renumber()
+
+		self.assertEqual(dump(buffer), CITED_TWICE)
+
+	def testRepeatCitationRead(self):
+		model, buffer = self.setUpModel(CITED_TWICE)
+
+		self.assertEqual(model.labels(), ['1', '1'])
+		self.assertEqual(model.note_labels(), ['1'])
+		self.assertEqual(model.body_text('1'), 'Note **one**')
+
+	def testRepeatCitationNoop(self):
+		model, buffer = self.setUpModel(CITED_TWICE)
+		buffer.set_modified(False)
+
+		model.prune()
+
+		self.assertFalse(buffer.get_modified())
+
+	def testInsertBeforeRepeatCitation(self):
+		model, buffer = self.setUpModel(CITED_TWICE)
+
+		model.insert(buffer.get_iter_at_offset(len('First')))
+
+		self.assertEqual(dump(buffer), '''\
+First{{id: fnref-1}}^{[[#fn-1|1]]} claim{{id: fnref-2}}^{[[#fn-2|2]]} and second claim{{id: fnref-2-2}}^{[[#fn-2|2]]}.
+
+{{id: footnotes}}**Footnotes**
+{{id: fn-1}}^{[[#fnref-1|1]]}
+{{id: fn-2}}^{2 [[#fnref-2|a]] [[#fnref-2-2|b]]} Note **one**
+''')
+
+	def testPruneDeletedSecondCitation(self):
+		model, buffer = self.setUpModel(CITED_TWICE.replace('{{id: fnref-1-2}}^{[[#fn-1|1]]}', ''))
+
+		model.prune()
+
+		self.assertEqual(dump(buffer), ONE_FOOTNOTE)
+
+	def testPruneDeletedFirstCitation(self):
+		model, buffer = self.setUpModel(CITED_TWICE.replace('{{id: fnref-1}}^{[[#fn-1|1]]}', ''))
+
+		model.prune()
+
+		self.assertEqual(dump(buffer), ONE_FOOTNOTE_SECOND.replace('Note two', 'Note **one**'))
+
+	def testDeleteRemovesAllCitations(self):
+		model, buffer = self.setUpModel(CITED_TWICE)
+
+		model.delete('1')
+
+		self.assertEqual(dump(buffer), PAGE)
+
+
+from gi.repository import Gdk, Gtk
 
 from tests.mainwindow import setUpMainWindow
 
@@ -443,6 +509,37 @@ class TestExtension(tests.TestCase):
 		cursor = buffer.get_insert_iter()
 		cursor.backward_char()
 		self.assertEqual(ext._model.label_at(cursor), '2')
+
+	def testBacklinkJumpsToItsCitation(self):
+		window, ext, buffer = self.setUpWindow(CITED_TWICE)
+		first_end = len('First claim') + 2 # anchor + "1"
+		second_end = first_end + len(' and second claim') + 2
+
+		ext.on_note_link_clicked(ext.pane.view, {'href': '#fnref-1-2'})
+		self.assertEqual(buffer.get_insert_iter().get_offset(), second_end)
+
+		ext.on_note_link_clicked(ext.pane.view, {'href': '#fnref-1'})
+		self.assertEqual(buffer.get_insert_iter().get_offset(), first_end)
+
+	def testPasteCitationRefreshesNotes(self):
+		# Copy-paste of a reference cites the same note again; the notes
+		# update at once, in the same undo step as the paste
+		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)
+		textview = window.pageview.textview
+		start = len('First claim')
+		buffer.select_range(buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(start + 2))
+		textview.emit('copy-clipboard')
+
+		buffer.place_cursor(buffer.get_iter_at_offset(start + 2 + len(' and second claim')))
+		textview.emit('paste-clipboard')
+
+		self.assertEqual(dump(buffer), CITED_TWICE)
+
+		buffer.undostack.undo()
+		self.assertEqual(dump(buffer), ONE_FOOTNOTE)
+
+		buffer.undostack.redo()
+		self.assertEqual(dump(buffer), CITED_TWICE)
 
 	def testHideSectionPreference(self):
 		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)

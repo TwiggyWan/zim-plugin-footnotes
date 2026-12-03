@@ -37,15 +37,19 @@ TODO: add screenshots
   shortcut; set one in Edit > Preferences > Key bindings.
 - **Click a reference**: balloon to edit the note in place (rich text,
   links). It stays open while you click the toolbar or the page; close
-  it with its ✕ button or `Escape`. Its trash button removes reference
-  and note.
+  it with its ✕ button or `Escape`. Its trash button removes the note
+  and all its references.
+- **Cite a note again**: copy its reference number and paste it
+  elsewhere. Both show the same number and the note links back to each,
+  Wikipedia style (`¹ ᵃ ᵇ`), as soon as you paste.
 - **Delete a reference number** in the editor: when the page is saved
   (`Ctrl+S`, autosave, leaving the page) its note is deleted and the
   remaining footnotes are renumbered. Undo takes two `Ctrl+Z` (cleanup,
   then your deletion). A reference cut and pasted before the save keeps
   its note.
 - **Footnotes pane** (bottom by default): all notes of the page, editable.
-  Clicking a note's number scrolls the editor to its reference.
+  Clicking a note's number, or one of its letters, scrolls the editor
+  to that reference.
 - **Edit > Renumber Footnotes**: renumbers after manual edits. Notes
   without reference are kept at the end; references without note get
   an empty one.
