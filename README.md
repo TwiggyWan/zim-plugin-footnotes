@@ -19,9 +19,6 @@ HTML export gives `<sup><a href="#fn-1">1</a></sup>` and back-links.
 The section starts at the line with the `footnotes` anchor. It is not a
 heading, so the Table of Contents plugin does not list it.
 
-Pages using introt's original layout (a horizontal line, then a heading
-"Footnotes") are still read, and converted on the next save after an edit.
-
 A reference right after a link gets an invisible zero width space in
 front: zim would otherwise save its anchor inside the link
 (`[[Page{{id: fnref-1}}]]`), breaking both.

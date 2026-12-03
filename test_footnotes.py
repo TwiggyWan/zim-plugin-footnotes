@@ -39,10 +39,7 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 {{id: fn-1}}^{[[#fnref-1|1]]} Note two
 '''
 
-LEGACY_TWO_FOOTNOTES = TWO_FOOTNOTES.replace(
-	'{{id: footnotes}}**Footnotes**\n',
-	'--------------------\n==== Footnotes ====\n',
-)
+RULE_IN_NOTE = TWO_FOOTNOTES + '--------------------\n' # rule line ends note 2
 
 
 def dump(buffer):
@@ -211,7 +208,7 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 		model.restyle(Section.HIDDEN)
 
-		body_end = buffer.get_iter_at_line(1) # blank line before the rule
+		body_end = buffer.get_iter_at_line(1) # blank line before the marker
 		self.assertFalse(body_end.has_tag(tag()))
 		self.assertTrue(buffer.get_iter_at_line(2).has_tag(tag()))
 		self.assertEqual(model.visible_end().get_offset(), body_end.get_offset())
@@ -252,20 +249,6 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 		model.insert(buffer.get_iter_at_offset(len('First claim')))
 
 		self.assertEqual(get_headings(buffer, True), [])
-
-	def testLegacySectionRead(self):
-		model, buffer = self.setUpModel(LEGACY_TWO_FOOTNOTES)
-
-		self.assertEqual(model.labels(), ['1', '2'])
-		self.assertEqual(model.note_labels(), ['1', '2'])
-		self.assertEqual(model.body_text('2'), 'Note two')
-
-	def testLegacySectionUpgradedOnWrite(self):
-		model, buffer = self.setUpModel(LEGACY_TWO_FOOTNOTES)
-
-		model.renumber()
-
-		self.assertEqual(dump(buffer), TWO_FOOTNOTES)
 
 	def assertRoundTrip(self, buffer, labels):
 		# What zim saves must load back with the same footnotes
@@ -503,8 +486,8 @@ class TestExtension(tests.TestCase):
 
 	def testHiddenSectionHidesRuleWidget(self):
 		# The rule is a child widget; the invisible tag alone leaves it drawn
-		window, ext, buffer = self.setUpWindow(LEGACY_TWO_FOOTNOTES)
-		anchor = buffer.get_iter_at_line(2).get_child_anchor()
+		window, ext, buffer = self.setUpWindow(RULE_IN_NOTE)
+		anchor = buffer.get_iter_at_line(5).get_child_anchor()
 		widgets = anchor.get_widgets()
 		self.assertEqual(len(widgets), 1)
 

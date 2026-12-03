@@ -14,9 +14,6 @@
 #                 so the Table of Contents plugin ignores it
 #   note       ── anchor "fn-N" + superscript backlink to "#fnref-N" + body
 #
-# Legacy layout, still read and upgraded on the next write: a horizontal
-# line + a heading named "Footnotes" (introt's original proposal).
-#
 # Callers work with labels ("1", "2", ...) and parse trees; iterators,
 # anchors and link tags stay inside this module.
 
@@ -26,11 +23,7 @@ from collections import namedtuple
 from contextlib import contextmanager
 from enum import Enum
 
-from gi.repository import Gtk
-
-from zim.formats import get_format, heading_to_anchor
-
-from zim.gui.pageview.objectanchors import LineSeparatorAnchor
+from zim.formats import get_format
 
 
 REF_PREFIX = 'fnref-'
@@ -367,12 +360,10 @@ class FootnoteModel(object):
 		notes = self._notes()
 
 		# Fast path, runs on every save: already numbered 1..N
-		legacy = self._is_legacy()
 		expected = [str(i) for i in range(1, len(refs) + 1)]
 		if [r.label for r in refs] == expected \
 		and [n.label for n in notes] == expected \
-		and all(r.anchor is not None for r in refs) \
-		and not legacy:
+		and all(r.anchor is not None for r in refs):
 			return {label: label for label in expected}
 
 		current = [(note.label, self._body_text(note)) for note in notes]
@@ -401,8 +392,7 @@ class FootnoteModel(object):
 			new_notes.append((label, body))
 
 		unchanged = all(ref.label == label and ref.anchor is not None for ref, label in new_refs) \
-			and current == new_notes \
-			and not legacy
+			and current == new_notes
 		if unchanged:
 			return mapping
 
@@ -411,7 +401,7 @@ class FootnoteModel(object):
 		with self._edit():
 			if new_notes:
 				self._ensure_section()
-			self._write_notes(self._notes(), new_notes) # ensure may shift notes
+			self._write_notes(notes, new_notes)
 			for ref, label in reversed(new_refs):
 				self._write_ref(ref, label)
 
@@ -428,45 +418,15 @@ class FootnoteModel(object):
 		for iter, name in buffer.iter_anchors_for_range(*buffer.get_bounds()):
 			if name == SECTION_ANCHOR and iter.starts_line():
 				line = iter.get_line() # last one wins
-
-		if line is not None:
-			return line
-
-		return self._legacy_section_line()
-
-	def _legacy_section_line(self):
-		'''Line of the last heading with anchor "footnotes", else C{None}'''
-		# Text search first: runs on every edit, a per-line scan is slow
-		buffer = self._buffer
-		iter = buffer.get_end_iter()
-		while True:
-			match = iter.backward_search(SECTION_ANCHOR, Gtk.TextSearchFlags.CASE_INSENSITIVE, None)
-			if match is None:
-				return None
-
-			iter = match[0]
-			line = iter.get_line()
-			level, text = buffer.get_heading(line)
-			if text and heading_to_anchor(text) == SECTION_ANCHOR:
-				return line
-
-	def _is_legacy(self):
-		line = self._section_line()
-		return line is not None and self._buffer.get_heading(line)[0] is not None
+		return line
 
 	def _section_start(self):
-		'''Iter at the rule (legacy layout) or marker that opens the section'''
+		'''Iter at the marker line that opens the section'''
 		line = self._section_line()
 		if line is None:
 			return None
 
-		buffer = self._buffer
-		if line > 0:
-			prev = buffer.get_iter_at_line(line - 1)
-			if isinstance(prev.get_child_anchor(), LineSeparatorAnchor):
-				return prev
-
-		return buffer.get_iter_at_line(line)
+		return self._buffer.get_iter_at_line(line)
 
 	def _notes_region_start(self):
 		'''Iter at the first line below the section heading'''
@@ -609,10 +569,6 @@ class FootnoteModel(object):
 		buffer.set_editmode(editmode)
 
 	def _ensure_section(self):
-		if self._is_legacy():
-			self._upgrade_section()
-			return
-
 		if self.has_section():
 			return
 
@@ -625,17 +581,6 @@ class FootnoteModel(object):
 			text += '\n'
 		text += SECTION_MARKER
 		buffer.insert_parsetree(end, _parse(text))
-
-	def _upgrade_section(self):
-		'''Replace legacy rule + heading by the marker line'''
-		buffer = self._buffer
-		start = self._section_start()
-		end = buffer.get_iter_at_line(self._section_line())
-		end.forward_line()
-
-		offset = start.get_offset()
-		buffer.delete(start, end)
-		self._insert_markup(offset, SECTION_MARKER)
 
 	def _write_notes(self, notes, new_notes):
 		'''Replace all note chunks with C{new_notes}, keep the preamble'''
@@ -672,7 +617,7 @@ class FootnoteModel(object):
 			self._insert_markup(offset, SEPARATOR)
 
 	def _drop_empty_section(self):
-		'''Remove rule and heading when no notes remain below them'''
+		'''Remove the marker line when no notes remain below it'''
 		if self._refs() or (self.notes_text() or '').strip():
 			return
 
