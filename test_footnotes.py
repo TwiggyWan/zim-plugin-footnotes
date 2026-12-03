@@ -6,7 +6,7 @@ from tests.pageview import setUpPageView
 
 from zim.formats import get_format
 
-from zim.plugins.footnotes.model import FootnoteModel, Section, HIDDEN_TAG, label_from_href
+from zim.plugins.footnotes import FootnoteModel, Section, HIDDEN_TAG, label_from_href
 
 
 # strings to generate the test cases

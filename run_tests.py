@@ -16,7 +16,7 @@ import importlib.util
 import unittest
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
-PLUGIN_NAME = 'footnotes'
+PLUGIN_FILE = 'footnotes.py'
 ZIM_SRC_VAR = 'ZIM_SRC'
 EXIT_USAGE = 2
 VERBOSE = 2 # unittest level: one line per test
@@ -48,12 +48,12 @@ def main():
 	import tests # sets up isolated XDG folders, must come before zim imports
 	import zim.plugins
 
-	# Expose this repo as "zim.plugins.footnotes" via a symlink in tmp
+	# Expose footnotes.py as "zim.plugins.footnotes" via a symlink in tmp
 	plugin_root = os.path.join(tests.TMPDIR, 'plugin_src')
 	os.makedirs(plugin_root, exist_ok=True)
-	link = os.path.join(plugin_root, PLUGIN_NAME)
+	link = os.path.join(plugin_root, PLUGIN_FILE)
 	if not os.path.lexists(link):
-		os.symlink(REPO_DIR, link)
+		os.symlink(os.path.join(REPO_DIR, PLUGIN_FILE), link)
 	zim.plugins.__path__.insert(0, plugin_root)
 
 	spec = importlib.util.spec_from_file_location('test_footnotes', TEST_FILE)

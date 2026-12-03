@@ -1,6 +1,35 @@
 # Footnotes plugin for Zim
 
 Implements [zim issue #269](https://github.com/zim-desktop-wiki/zim-desktop-wiki/issues/269)
+Supports Zim >= 0.76.3 .
+
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Footnotes plugin for Zim](#footnotes-plugin-for-zim)
+  - [Storage: plain markup, no lock-in](#storage-plain-markup-no-lock-in)
+  - [UI](#ui)
+  - [Install](#install)
+  - [Limitations](#limitations)
+  - [Tests](#tests)
+
+<!-- markdown-toc end -->
+
+
+# How to Install
+
+
+either clone this repo and link the plugin file:
+```
+git clone <this repo> zim-plugin-footnotes
+ln -s "$PWD/zim-plugin-footnotes/footnotes.py" ~/.local/share/zim/plugins/
+```
+
+or copy `footnotes.py` into `~/.local/share/zim/plugins/`.
+Then restart zim, and enable "Footnotes" in Edit > Preferences > Plugins.
+
+
+
 
 ## Storage: plain markup, no lock-in
 
@@ -52,16 +81,6 @@ buttons and the Format menu apply to the balloon or the page, whichever
 you clicked into last, and the toolbar shows that one's text style.
 Headings and lists are ignored in the balloon.
 
-## Install
-
-```
-git clone <this repo> ~/.local/share/zim/plugins/footnotes
-```
-
-The folder must be named `footnotes`. Restart zim, enable "Footnotes"
-in Edit > Preferences > Plugins.
-
-Should work with zim >= 0.76.3
 
 ## Limitations
 
