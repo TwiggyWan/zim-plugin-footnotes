@@ -1,4 +1,4 @@
-# Footnotes plugin for zim, see zim issue #269.
+# Footnotes plugin for zim, see https://github.com/zim-desktop-wiki/zim-desktop-wiki/issues/269
 #
 # Storage (introt): notes live in a plain "Footnotes" section at the end
 # of the page, linked with anchors, so pages stay valid zim markup and
@@ -959,7 +959,6 @@ class FootnotesPane(Gtk.Stack, WindowSidePaneWidget):
 
 #region Plugin
 
-INSERT_ACCEL = '<Primary><Alt>F'
 PANE_PREF = 'pane'
 HIDE_PREF = 'hide_section'
 _UNSYNCED = object() # copy never loaded, differs from any text or None
@@ -1035,7 +1034,8 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 	#region Actions
 
-	@action(_('_Footnote'), accelerator=INSERT_ACCEL, menuhints='insert') # T: menu item
+	# No default key: users bind one in Preferences > Key bindings
+	@action(_('_Footnote'), menuhints='insert') # T: menu item
 	def insert_footnote(self):
 		model = self._model
 		if model is None:

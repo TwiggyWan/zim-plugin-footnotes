@@ -312,6 +312,7 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 
 from gi.repository import Gdk
+from gi.repository import Gtk
 
 from tests.mainwindow import setUpMainWindow
 
@@ -377,6 +378,18 @@ class TestExtension(tests.TestCase):
 		user_type(popover.view.get_buffer(), 'Note **one**')
 		self.assertEqual(ext._model.body_text('1'), 'Note **one**')
 		self.assertEqual(buffer.get_editmode(), []) # write-back keeps it
+
+	def testInsertShortcutUnset(self):
+		# Listed in Preferences > Key bindings, but without a default key
+		self.setUpWindow(PAGE)
+		entries = []
+
+		def visit(data, path, key, mods, changed):
+			if path.endswith('/insert_footnote'):
+				entries.append((key, mods))
+
+		Gtk.AccelMap.foreach(None, visit)
+		self.assertEqual(entries, [(0, 0)])
 
 	def testClickRefOpensBalloon(self):
 		window, ext, buffer = self.setUpWindow(TWO_FOOTNOTES)

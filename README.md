@@ -18,44 +18,23 @@ Supports Zim >= 0.76.3 .
 
 # How to Install
 
-
-either clone this repo and link the plugin file:
+Either clone this repo and link the plugin file:
 ```
 git clone <this repo> zim-plugin-footnotes
 ln -s "$PWD/zim-plugin-footnotes/footnotes.py" ~/.local/share/zim/plugins/
 ```
 
 or copy `footnotes.py` into `~/.local/share/zim/plugins/`.
+
 Then restart zim, and enable "Footnotes" in Edit > Preferences > Plugins.
 
+# How to use
 
+TODO: add screenshots
 
-
-## Storage: plain markup, no lock-in
-
-Notes live in a "Footnotes" section at the end of the page:
-
-```
-Some claim{{id: fnref-1}}^{[[#fn-1|1]]} in the text.
-
-{{id: footnotes}}**Footnotes**
-{{id: fn-1}}^{[[#fnref-1|1]]} The note. May continue on
-following lines until the next note.
-```
-
-Without the plugin the page still reads, edits and exports correctly:
-HTML export gives `<sup><a href="#fn-1">1</a></sup>` and back-links.
-The section starts at the line with the `footnotes` anchor. It is not a
-heading, so the Table of Contents plugin does not list it.
-
-A reference right after a link gets an invisible zero width space in
-front: zim would otherwise save its anchor inside the link
-(`[[Page{{id: fnref-1}}]]`), breaking both.
-
-## UI
-
-- **Insert > Footnote** (`Ctrl+Alt+F`): adds a reference at the cursor,
-  renumbers all footnotes in order of appearance, opens the balloon.
+- **Insert > Footnote**: adds a reference at the cursor, renumbers all
+  footnotes in order of appearance, opens the balloon. No default
+  shortcut; set one in Edit > Preferences > Key bindings.
 - **Click a reference**: balloon to edit the note in place (rich text,
   links). It stays open while you click the toolbar or the page; close
   it with its ✕ button or `Escape`. Its trash button removes reference
@@ -99,7 +78,7 @@ Headings and lists are ignored in the balloon.
 - jaap's export template options are not implemented; stock export
   already places the notes at the end with working links.
 
-## Tests
+# Run Tests
 
 ```
 ZIM_SRC=/path/to/zim-desktop-wiki ./run_tests.py
