@@ -342,6 +342,14 @@ def press(view, keyval, state):
 	return view.emit('key-press-event', event)
 
 
+def focus_in(widget):
+	'''Tell C{widget} it got the keyboard focus, like a click on it'''
+	from gi.repository import Gdk
+	event = Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE)
+	event.focus_change.in_ = True
+	widget.emit('focus-in-event', event)
+
+
 def user_type(buffer, text):
 	'''Insert C{text} at the cursor like a keystroke would'''
 	with buffer.user_action:
@@ -600,13 +608,53 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}\u200b{{id: fnref-2}}^{
 		ext.close_note() # back to the editor's style at its cursor
 		self.assertFalse(window.pageview.toggle_format_strong.get_active())
 
-	def testBalloonStaysOpenForToolbar(self):
-		# A modal popover closes on any click outside, e.g. on the toolbar
+	def testBalloonStaysOpenOutside(self):
+		# Not modal: clicks on the toolbar or into the page keep it open
 		window, ext, buffer = self.setUpWindow(TWO_NOTES)
 		window.pageview.activate_link('#fn-1')
 
 		self.assertFalse(ext._popover.get_modal())
 
-		# Clicking into the editor text closes it
-		window.pageview.textview.emit('focus-in-event', Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE))
+		focus_in(window.pageview.textview)
+		self.assertIsNotNone(ext._popover)
+
+	def testBalloonCloseButton(self):
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		window.pageview.activate_link('#fn-1')
+
+		ext._popover._close_button.clicked()
+
 		self.assertIsNone(ext._popover)
+		self.assertEqual(dump(buffer), TWO_NOTES) # closing deletes nothing
+
+	def testBalloonEscape(self):
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		window.pageview.activate_link('#fn-1')
+
+		self.assertTrue(press(ext._popover, Gdk.KEY_Escape, 0))
+
+		self.assertIsNone(ext._popover)
+
+	def testBalloonDeleteButtonIsNotTheCross(self):
+		# The top right cross closes; delete is a separate trash button
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		window.pageview.activate_link('#fn-1')
+		popover = ext._popover
+
+		self.assertEqual(popover._close_button.get_image().get_icon_name()[0], 'window-close-symbolic')
+		self.assertEqual(popover._delete_button.get_image().get_icon_name()[0], 'user-trash-symbolic')
+
+	def testFormatsFollowFocus(self):
+		# Balloon open but the user typed in the page: format the page
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		self.openBalloonWithSelection(window, ext, '2', 'two')
+		buffer.select_range(*buffer.get_start_iter().forward_search('First', 0, None))
+
+		focus_in(window.pageview.textview)
+		window.pageview.apply_format_strong()
+		self.assertTrue(dump(buffer).startswith('**First**'))
+		self.assertEqual(ext._model.body_text('2'), 'Note two')
+
+		focus_in(ext._popover.view)
+		window.pageview.apply_format_strong()
+		self.assertEqual(ext._model.body_text('2'), 'Note **two**')

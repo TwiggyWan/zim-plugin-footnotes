@@ -31,8 +31,9 @@ front: zim would otherwise save its anchor inside the link
 - **Insert > Footnote** (`Ctrl+Alt+F`): adds a reference at the cursor,
   renumbers all footnotes in order of appearance, opens the balloon.
 - **Click a reference**: balloon to edit the note in place (rich text,
-  links). Its delete button removes reference and note. `Escape` or a
-  click into the text closes it.
+  links). It stays open while you click the toolbar or the page; close
+  it with its ✕ button or `Escape`. Its trash button removes reference
+  and note.
 - **Delete a reference number** in the editor: when the page is saved
   (`Ctrl+S`, autosave, leaving the page) its note is deleted and the
   remaining footnotes are renumbered. Undo takes two `Ctrl+Z` (cleanup,
@@ -49,9 +50,10 @@ front: zim would otherwise save its anchor inside the link
 Balloon and pane edits go straight to the page, so `Ctrl+Z` in the
 editor undoes them too. Inside balloon and pane, zim's shortcuts for
 undo/redo and inline formats (bold, italic, mark, strike, code, sub,
-superscript) work, including custom key bindings. While the balloon is
-open, the toolbar format buttons and the Format menu apply to it, and
-the toolbar shows its text style. Headings and lists are ignored there.
+superscript) work, including custom key bindings. The toolbar format
+buttons and the Format menu apply to the balloon or the page, whichever
+you clicked into last, and the toolbar shows that one's text style.
+Headings and lists are ignored in the balloon.
 
 ## Install
 

@@ -70,6 +70,7 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._pane_text = _UNSYNCED
 		self._popover = None
 		self._popover_text = None
+		self._balloon_active = False # last focus: balloon (True) or page
 		self._save_hook = None
 
 		self.pane = FootnotesPane(pageview)
@@ -349,13 +350,16 @@ class FootnotesPageViewExtension(PageViewExtension):
 		popover.view.connect('link-clicked', self.on_note_link_clicked)
 		popover.view.connect('undo', lambda v: self.undo())
 		popover.view.connect('redo', lambda v: self.redo())
-		popover.view.connect('textstyle-changed', lambda v, styles: self.pageview.emit('textstyle-changed', styles))
+		popover.view.connect('textstyle-changed', self.on_balloon_style)
+		popover.view.connect('focus-in-event', self.on_balloon_focus)
 		popover.connect('delete-note', self.on_delete_note)
+		popover.connect('close-note', self.on_close_note)
 		popover.connect('closed', self.on_popover_closed)
 
 		self._popover = popover
 		self._popover_text = model.body_text(label)
 		popover.view.load(model.body_tree(label))
+		self._balloon_active = True
 		self.pageview.emit('textstyle-changed', popover.view.get_styles()) # toolbar state
 
 		if self.pageview.textview.get_realized(): # not in headless tests
@@ -372,6 +376,7 @@ class FootnotesPageViewExtension(PageViewExtension):
 		# Forget it now: "closed" only fires for a popover that was mapped
 		self._popover = None
 		self._popover_text = None
+		self._balloon_active = False
 		popover.popdown()
 		GLib.idle_add(popover.destroy)
 
@@ -380,9 +385,11 @@ class FootnotesPageViewExtension(PageViewExtension):
 			self.pageview.emit('textstyle-changed', self._model.buffer.get_format_tags_by_name())
 
 	def _toggle_format(self, name):
-		'''Replaces pageview.toggle_format() while the extension lives'''
+		'''Replaces pageview.toggle_format() while the extension lives:
+		formats go to the balloon or the page, whichever had focus last
+		'''
 		popover = self._popover
-		if popover is None:
+		if popover is None or not self._balloon_active:
 			self._editor_toggle_format(name)
 			return
 
@@ -390,9 +397,24 @@ class FootnotesPageViewExtension(PageViewExtension):
 		popover.view.grab_focus() # a toolbar click may have taken it
 
 	def on_editor_focus(self, textview, event):
-		# Non modal balloon: clicking into the editor text closes it
-		self.close_note()
+		# Balloon stays open; toolbar now shows and formats the page
+		if self._popover is not None and self._model is not None:
+			self._balloon_active = False
+			self.pageview.emit('textstyle-changed', self._model.buffer.get_format_tags_by_name())
 		return False
+
+	def on_balloon_focus(self, view, event):
+		self._balloon_active = True
+		self.pageview.emit('textstyle-changed', view.get_styles())
+		return False
+
+	def on_balloon_style(self, view, styles):
+		if self._balloon_active:
+			self.pageview.emit('textstyle-changed', styles)
+
+	def on_close_note(self, popover):
+		self.close_note()
+		self.pageview.textview.grab_focus()
 
 	def _sync_popover(self):
 		popover = self._popover

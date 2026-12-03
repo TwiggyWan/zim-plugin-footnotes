@@ -22,6 +22,8 @@ from zim.gui.pageview.textview import TextView
 POPOVER_WIDTH = 420
 POPOVER_HEIGHT = 120
 PLACEHOLDER = 'placeholder'
+CLOSE_ICON = 'window-close-symbolic'
+DELETE_ICON = 'user-trash-symbolic' # not a cross: that reads as "close"
 NOTES = 'notes'
 
 # zim editor actions whose shortcuts the copies honor, see _editor_action()
@@ -135,14 +137,26 @@ class MirrorView(TextView):
 		self.scroll_to_mark(buffer.get_insert(), 0.0, True, 0.0, 0.0)
 
 
+def _icon_button(icon, tooltip):
+	button = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+	button.set_relief(Gtk.ReliefStyle.NONE)
+	button.set_tooltip_text(tooltip)
+	return button
+
+
 class NotePopover(Gtk.Popover):
 	'''Balloon to view and edit one note next to its reference
 
+	Not modal: stays open while the toolbar or the page is clicked;
+	closes with its close button or Escape only.
+
 	@signal: C{delete-note ()}: the user asked to delete the footnote
+	@signal: C{close-note ()}: the user asked to close the balloon
 	'''
 
 	__gsignals__ = {
 		'delete-note': (GObject.SignalFlags.RUN_LAST, None, ()),
+		'close-note': (GObject.SignalFlags.RUN_LAST, None, ()),
 	}
 
 	def __init__(self, pageview, label):
@@ -156,23 +170,36 @@ class NotePopover(Gtk.Popover):
 		vbox.set_border_width(6)
 		self.add(vbox)
 
-		# Header: "Footnote N" + delete button
+		# Header: "Footnote N" ... [trash] [x]
 		header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
 		title = Gtk.Label(_('Footnote %s') % label) # T: title of the note popover
 		header.pack_start(title, False, False, 0)
+
+		self._close_button = _icon_button(CLOSE_ICON, _('Close')) # T: tooltip
+		self._close_button.connect('clicked', lambda b: self.emit('close-note'))
+		header.pack_end(self._close_button, False, False, 0)
+
+		self._delete_button = None
 		if not pageview.readonly:
-			button = Gtk.Button.new_from_icon_name('edit-delete-symbolic', Gtk.IconSize.BUTTON)
-			button.set_relief(Gtk.ReliefStyle.NONE)
-			button.set_tooltip_text(_('Delete footnote')) # T: tooltip
-			button.connect('clicked', lambda b: self.emit('delete-note'))
-			header.pack_end(button, False, False, 0)
+			self._delete_button = _icon_button(DELETE_ICON, _('Delete footnote')) # T: tooltip
+			self._delete_button.connect('clicked', lambda b: self.emit('delete-note'))
+			header.pack_end(self._delete_button, False, False, 0)
+
 		vbox.pack_start(header, False, False, 0)
+		self.connect('key-press-event', self._on_key_press)
 
 		self.view = MirrorView(pageview)
 		window = ScrolledWindow(self.view)
 		window.set_size_request(POPOVER_WIDTH, POPOVER_HEIGHT)
 		vbox.pack_start(window, True, True, 0)
 		vbox.show_all()
+
+	def _on_key_press(self, popover, event):
+		if event.keyval != Gdk.KEY_Escape:
+			return False
+
+		self.emit('close-note')
+		return True
 
 	def point_to(self, iter):
 		'''Point the balloon at C{iter} in the page view'''
