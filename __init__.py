@@ -70,6 +70,7 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._pane_text = _UNSYNCED
 		self._popover = None
 		self._popover_text = None
+		self._save_hook = None
 
 		self.pane = FootnotesPane(pageview)
 		self.connectto(self.pane.view, 'edited', self.on_pane_edited)
@@ -81,12 +82,23 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self.connectto(pageview, 'textbuffer-changed', self.on_textbuffer_changed)
 		self.connectto(pageview, 'activate-link', self.on_activate_link)
 		self.connectto(pageview, 'readonly-changed', self.on_readonly_changed)
+		self.connectto(pageview.textview, 'focus-in-event', self.on_editor_focus)
 		self.connectto(plugin.preferences, 'changed', self.on_preferences_changed)
 
 		if pageview.page is not None:
 			self._attach(pageview.textview.get_buffer())
 
+		self._hook_save()
+
+		# Toolbar and Format menu call pageview.toggle_format(), which only
+		# knows the editor: route it to the balloon while that is open
+		self._editor_toggle_format = pageview.toggle_format
+		pageview.toggle_format = self._toggle_format
+
 	def teardown(self):
+		if self.pageview.__dict__.get('toggle_format') == self._toggle_format:
+			del self.pageview.toggle_format # back to the class method
+		self._unhook_save()
 		model = self._model
 		self._detach()
 		if model is not None:
@@ -177,6 +189,51 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._refresh_id = None
 		self._refresh()
 		return False
+
+	def _hook_save(self):
+		'''Repair footnotes right before zim saves the page
+
+		zim has no pre-save signal, and its background autosave reads the
+		page before emitting "store-page". All save paths (Ctrl+S,
+		autosave, focus out, page change) first ask the SavePageHandler
+		for the page: wrap that callback.
+		'''
+		handler = getattr(self.pageview, '_save_page_handler', None)
+		if handler is None:
+			return # unknown zim version: no repair on save
+
+		original = handler.get_page_cb
+
+		def get_page():
+			self._repair()
+			return original()
+
+		handler.get_page_cb = get_page
+		self._save_hook = (handler, original)
+
+	def _unhook_save(self):
+		if self._save_hook is None:
+			return
+
+		handler, original = self._save_hook
+		handler.get_page_cb = original
+		self._save_hook = None
+
+	def _repair(self):
+		'''On save: drop notes of deleted references, renumber. Not while
+		editing, so a reference that is cut and pasted keeps its note.
+		'''
+		model = self._model
+		page = self.pageview.page
+		if model is None or page is None or not page.modified or self.pageview.readonly:
+			return
+
+		# Undone state (zim has no "replaying" flag): repairing would redo
+		# what the user just undid and trap Ctrl+Z in a loop
+		if model.buffer.undostack.undo_count > 0:
+			return
+
+		model.prune()
 
 	def _refresh(self):
 		'''Restyle the page and reload pane and balloon if needed'''
@@ -292,12 +349,14 @@ class FootnotesPageViewExtension(PageViewExtension):
 		popover.view.connect('link-clicked', self.on_note_link_clicked)
 		popover.view.connect('undo', lambda v: self.undo())
 		popover.view.connect('redo', lambda v: self.redo())
+		popover.view.connect('textstyle-changed', lambda v, styles: self.pageview.emit('textstyle-changed', styles))
 		popover.connect('delete-note', self.on_delete_note)
 		popover.connect('closed', self.on_popover_closed)
 
 		self._popover = popover
 		self._popover_text = model.body_text(label)
 		popover.view.load(model.body_tree(label))
+		self.pageview.emit('textstyle-changed', popover.view.get_styles()) # toolbar state
 
 		if self.pageview.textview.get_realized(): # not in headless tests
 			popover.point_to(bounds[0])
@@ -315,6 +374,25 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._popover_text = None
 		popover.popdown()
 		GLib.idle_add(popover.destroy)
+
+		# Toolbar state back to the editor's style at its cursor
+		if self._model is not None:
+			self.pageview.emit('textstyle-changed', self._model.buffer.get_format_tags_by_name())
+
+	def _toggle_format(self, name):
+		'''Replaces pageview.toggle_format() while the extension lives'''
+		popover = self._popover
+		if popover is None:
+			self._editor_toggle_format(name)
+			return
+
+		popover.view.toggle_format(name)
+		popover.view.grab_focus() # a toolbar click may have taken it
+
+	def on_editor_focus(self, textview, event):
+		# Non modal balloon: clicking into the editor text closes it
+		self.close_note()
+		return False
 
 	def _sync_popover(self):
 		popover = self._popover

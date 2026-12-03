@@ -61,12 +61,15 @@ class MirrorView(TextView):
 	@signal: C{edited ()}: emitted after each user action on the copy
 	@signal: C{undo ()}, C{redo ()}: the user asked to undo / redo; the
 	page holds the history, the copy has none of its own
+	@signal: C{textstyle-changed (styles)}: text style at the cursor
+	changed, list of style names like the editor's signal
 	'''
 
 	__gsignals__ = {
 		'edited': (GObject.SignalFlags.RUN_LAST, None, ()),
 		'undo': (GObject.SignalFlags.RUN_LAST, None, ()),
 		'redo': (GObject.SignalFlags.RUN_LAST, None, ()),
+		'textstyle-changed': (GObject.SignalFlags.RUN_LAST, None, (object,)),
 	}
 
 	def __init__(self, pageview):
@@ -81,6 +84,7 @@ class MirrorView(TextView):
 		pageview = self._pageview
 		buffer = TextBuffer(pageview.notebook, pageview.page, parsetree=tree)
 		buffer.connect('end-user-action', lambda b: self.emit('edited'))
+		buffer.connect('textstyle-changed', lambda b, styles: self.emit('textstyle-changed', styles))
 		self.set_buffer(buffer)
 
 		offset = min(offset, buffer.get_char_count())
@@ -101,12 +105,24 @@ class MirrorView(TextView):
 
 		style = action[len(FORMAT_PREFIX):] if action and action.startswith(FORMAT_PREFIX) else None
 		if style in INLINE_FORMATS:
-			if self.get_editable():
-				autoselect = self._pageview.preferences['autoselect']
-				self.get_buffer().toggle_format_tag_by_name_interactive(style, autoselect=autoselect)
+			self.toggle_format(style)
 			return True
 
 		return TextView.do_key_press_event(self, event)
+
+	def toggle_format(self, style):
+		'''Toggle inline C{style} like the editor does; headings and
+		lists do not fit in a note and are ignored
+		'''
+		if style not in INLINE_FORMATS or not self.get_editable():
+			return
+
+		autoselect = self._pageview.preferences['autoselect']
+		self.get_buffer().toggle_format_tag_by_name_interactive(style, autoselect=autoselect)
+
+	def get_styles(self):
+		'''Style names at the cursor, as for C{textstyle-changed}'''
+		return self.get_buffer().get_format_tags_by_name()
 
 	def scroll_to_anchor(self, name):
 		buffer = self.get_buffer()
@@ -134,6 +150,7 @@ class NotePopover(Gtk.Popover):
 		self.label = label
 		self.set_relative_to(pageview.textview)
 		self.set_position(Gtk.PositionType.BOTTOM)
+		self.set_modal(False) # modal closes on any outside click, e.g. toolbar
 
 		vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 		vbox.set_border_width(6)

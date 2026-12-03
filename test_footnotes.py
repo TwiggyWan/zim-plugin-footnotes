@@ -10,25 +10,36 @@ from zim.plugins.footnotes.model import FootnoteModel, Section, HIDDEN_TAG, labe
 
 
 WIKI = 'wiki'
+ZWSP = '\u200b'
 
 PAGE = 'First claim and second claim.\n'
 
 ONE_NOTE = '''\
 First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim.
 
---------------------
-==== Footnotes ====
+{{id: footnotes}}**Footnotes**
 {{id: fn-1}}^{[[#fnref-1|1]]} Note **one**
 '''
 
 TWO_NOTES = '''\
 First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim{{id: fnref-2}}^{[[#fn-2|2]]}.
 
---------------------
-==== Footnotes ====
+{{id: footnotes}}**Footnotes**
 {{id: fn-1}}^{[[#fnref-1|1]]} Note **one**
 {{id: fn-2}}^{[[#fnref-2|2]]} Note two
 '''
+
+ONE_NOTE_SECOND = '''\
+First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
+
+{{id: footnotes}}**Footnotes**
+{{id: fn-1}}^{[[#fnref-1|1]]} Note two
+'''
+
+LEGACY_TWO_NOTES = TWO_NOTES.replace(
+	'{{id: footnotes}}**Footnotes**\n',
+	'--------------------\n==== Footnotes ====\n',
+)
 
 
 def dump(buffer):
@@ -62,8 +73,7 @@ class TestModel(tests.TestCase):
 		self.assertEqual(dump(buffer), '''\
 First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim.
 
---------------------
-==== Footnotes ====
+{{id: footnotes}}**Footnotes**
 {{id: fn-1}}^{[[#fnref-1|1]]}
 ''')
 
@@ -79,8 +89,7 @@ First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim.
 		self.assertEqual(dump(buffer), '''\
 First{{id: fnref-1}}^{[[#fn-1|1]]} claim{{id: fnref-2}}^{[[#fn-2|2]]} and second claim.
 
---------------------
-==== Footnotes ====
+{{id: footnotes}}**Footnotes**
 {{id: fn-1}}^{[[#fnref-1|1]]}
 {{id: fn-2}}^{[[#fnref-2|2]]} Note **one**
 ''')
@@ -126,8 +135,7 @@ First{{id: fnref-1}}^{[[#fn-1|1]]} claim{{id: fnref-2}}^{[[#fn-2|2]]} and second
 		self.assertEqual(dump(buffer), '''\
 First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
---------------------
-==== Footnotes ====
+{{id: footnotes}}**Footnotes**
 {{id: fn-1}}^{[[#fnref-1|1]]} Note two
 ''')
 
@@ -184,7 +192,7 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 	def testNotesTree(self):
 		model, buffer = self.setUpModel(TWO_NOTES)
-		notes = TWO_NOTES.split('==== Footnotes ====\n')[1]
+		notes = TWO_NOTES.split('**Footnotes**\n')[1]
 
 		self.assertEqual(model.notes_text(), notes)
 
@@ -233,6 +241,90 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 						break
 				self.assertEqual(len(hidden), 1, 'line %i partly hidden (%s)' % (line, section))
 
+	def testSectionNotInToC(self):
+		# A heading or rule would show up in the Table of Contents plugin
+		from zim.plugins.tableofcontents import get_headings
+		model, buffer = self.setUpModel(PAGE)
+		model.insert(buffer.get_iter_at_offset(len('First claim')))
+
+		self.assertEqual(get_headings(buffer, True), [])
+
+	def testLegacySectionRead(self):
+		model, buffer = self.setUpModel(LEGACY_TWO_NOTES)
+
+		self.assertEqual(model.labels(), ['1', '2'])
+		self.assertEqual(model.note_labels(), ['1', '2'])
+		self.assertEqual(model.body_text('2'), 'Note two')
+
+	def testLegacySectionUpgradedOnWrite(self):
+		model, buffer = self.setUpModel(LEGACY_TWO_NOTES)
+
+		model.renumber()
+
+		self.assertEqual(dump(buffer), TWO_NOTES)
+
+	def assertRoundTrip(self, buffer, labels):
+		# What zim saves must load back with the same footnotes
+		model, reloaded = self.setUpModel(dump(buffer))
+		self.assertEqual(model.labels(), labels)
+		self.assertEqual(model.note_labels(), labels)
+		self.assertEqual(dump(reloaded), dump(buffer))
+
+	def testInsertAfterLinkKeepsLink(self):
+		# zim saves an anchor right after a link inside that link:
+		# "[[Page{{id: fnref-1}}]]" would break the link target
+		model, buffer = self.setUpModel('See [[Page]] here.\n')
+
+		model.insert(buffer.get_iter_at_offset(len('See Page')))
+
+		self.assertIn('[[Page]]' + ZWSP + '{{id: fnref-1}}', dump(buffer))
+		self.assertRoundTrip(buffer, ['1'])
+
+	def testAdjacentFootnotesRoundTrip(self):
+		model, buffer = self.setUpModel(PAGE)
+		model.insert(buffer.get_iter_at_offset(len('First claim')))
+		start, end = model.ref_bounds('1')
+
+		model.insert(end) # right behind footnote 1
+
+		self.assertRoundTrip(buffer, ['1', '2'])
+
+	def testPruneSeparatesAnchorFromLink(self):
+		# Manual edits can put a link right before a reference
+		model, buffer = self.setUpModel(ONE_NOTE.replace('First claim', 'First [[claim]]'))
+
+		model.prune()
+
+		self.assertIn('[[claim]]' + ZWSP + '{{id: fnref-1}}', dump(buffer))
+		self.assertRoundTrip(buffer, ['1'])
+
+	def testPruneDeletesNoteOfDeletedRef(self):
+		text = TWO_NOTES.replace('{{id: fnref-1}}^{[[#fn-1|1]]}', '')
+		model, buffer = self.setUpModel(text)
+
+		model.prune()
+
+		self.assertEqual(dump(buffer), ONE_NOTE_SECOND)
+
+	def testPruneRemovesStrayAnchor(self):
+		# User deleted the number "1" but left its anchor icon
+		text = TWO_NOTES.replace('^{[[#fn-1|1]]}', '')
+		model, buffer = self.setUpModel(text)
+
+		model.prune()
+
+		self.assertEqual(dump(buffer), ONE_NOTE_SECOND)
+
+	def testPruneNoopWhenConsistent(self):
+		model, buffer = self.setUpModel(TWO_NOTES)
+		buffer.set_modified(False)
+
+		model.prune()
+
+		self.assertFalse(buffer.get_modified())
+
+
+from gi.repository import Gdk
 
 from tests.mainwindow import setUpMainWindow
 
@@ -319,7 +411,7 @@ class TestExtension(tests.TestCase):
 	def testPaneMirrorsNotes(self):
 		window, ext, buffer = self.setUpWindow(TWO_NOTES)
 		pane = ext.pane.view.get_buffer()
-		notes = TWO_NOTES.split('==== Footnotes ====\n')[1]
+		notes = TWO_NOTES.split('**Footnotes**\n')[1]
 
 		self.assertEqual(dump(pane), notes)
 
@@ -399,7 +491,7 @@ class TestExtension(tests.TestCase):
 
 	def testHiddenSectionHidesRuleWidget(self):
 		# The rule is a child widget; the invisible tag alone leaves it drawn
-		window, ext, buffer = self.setUpWindow(ONE_NOTE)
+		window, ext, buffer = self.setUpWindow(LEGACY_TWO_NOTES)
 		anchor = buffer.get_iter_at_line(2).get_child_anchor()
 		widgets = anchor.get_widgets()
 		self.assertEqual(len(widgets), 1)
@@ -417,3 +509,104 @@ class TestExtension(tests.TestCase):
 		PluginManager.remove_plugin('footnotes')
 		window.show_all()
 		self.assertTrue(widgets[0].get_visible())
+
+	def deleteFirstRef(self, buffer):
+		start = buffer.get_iter_at_offset(len('First claim'))
+		end = buffer.get_iter_at_offset(len('First claim') + 2) # anchor + "1"
+		with buffer.user_action:
+			buffer.delete(start, end)
+		tests.gtk_process_events()
+
+	def testSaveRenumbersAfterDelete(self):
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		deleted = TWO_NOTES.replace('{{id: fnref-1}}^{[[#fn-1|1]]}', '')
+
+		self.deleteFirstRef(buffer)
+		self.assertEqual(dump(buffer), deleted) # untouched until saved
+
+		window.pageview.save_changes()
+
+		self.assertEqual(dump(buffer), ONE_NOTE_SECOND)
+		self.assertIn(ONE_NOTE_SECOND, window.pageview.page.source_file.read())
+		tests.gtk_process_events()
+		self.assertEqual(dump(ext.pane.view.get_buffer()), '{{id: fn-1}}^{[[#fnref-1|1]]} Note two\n')
+
+		# Undo is not redone by the next save
+		buffer.undostack.undo()
+		window.pageview.save_changes()
+		self.assertEqual(dump(buffer), deleted)
+		buffer.undostack.undo()
+		self.assertEqual(dump(buffer), TWO_NOTES)
+
+	def testCutPasteBeforeSaveKeepsNote(self):
+		# Moving a reference: its note must survive until it is pasted
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		ref = '{{id: fnref-1}}^{[[#fn-1|1]]}'
+
+		self.deleteFirstRef(buffer)
+		end = buffer.get_iter_at_offset(len('First claim and second claim'))
+		buffer.insert_parsetree(end, parse(ref))
+		window.pageview.save_changes()
+
+		self.assertEqual(dump(buffer), '''\
+First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}\u200b{{id: fnref-2}}^{[[#fn-2|2]]}.
+
+{{id: footnotes}}**Footnotes**
+{{id: fn-1}}^{[[#fnref-1|1]]} Note **one**
+{{id: fn-2}}^{[[#fnref-2|2]]} Note two
+''')
+
+	def testOpeningPageDoesNotRepair(self):
+		# Cleanup follows user edits only; opening must not modify a page
+		text = TWO_NOTES.replace('{{id: fnref-1}}^{[[#fn-1|1]]}', '')
+		window, ext, buffer = self.setUpWindow(text)
+		tests.gtk_process_events()
+
+		self.assertEqual(dump(buffer), text)
+
+	def openBalloonWithSelection(self, window, ext, label, word):
+		window.pageview.activate_link('#fn-' + label)
+		balloon = ext._popover.view.get_buffer()
+		balloon.select_range(*balloon.get_start_iter().forward_search(word, 0, None))
+		return balloon
+
+	def testToolbarFormatsBalloon(self):
+		# Toolbar toggles and Format menu items call the editor's actions
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		self.openBalloonWithSelection(window, ext, '2', 'two')
+
+		window.pageview.toggle_format_strike(True) # toolbar toggle button
+		self.assertEqual(ext._model.body_text('2'), 'Note ~~two~~')
+
+		window.pageview.apply_format_emphasis() # Format menu item
+		self.assertEqual(ext._model.body_text('2'), 'Note //~~two~~//')
+		self.assertEqual(dump(buffer).split('\n')[0], TWO_NOTES.split('\n')[0]) # editor text untouched
+
+	def testFormatsEditorWithoutBalloon(self):
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		buffer.select_range(*buffer.get_start_iter().forward_search('First', 0, None))
+
+		window.pageview.apply_format_strong()
+
+		self.assertTrue(dump(buffer).startswith('**First**'))
+
+	def testToolbarShowsBalloonStyle(self):
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		balloon = self.openBalloonWithSelection(window, ext, '1', 'one')
+
+		balloon.place_cursor(balloon.get_start_iter().forward_search('on', 0, None)[1])
+		self.assertTrue(window.pageview.toggle_format_strong.get_active())
+
+		ext.close_note() # back to the editor's style at its cursor
+		self.assertFalse(window.pageview.toggle_format_strong.get_active())
+
+	def testBalloonStaysOpenForToolbar(self):
+		# A modal popover closes on any click outside, e.g. on the toolbar
+		window, ext, buffer = self.setUpWindow(TWO_NOTES)
+		window.pageview.activate_link('#fn-1')
+
+		self.assertFalse(ext._popover.get_modal())
+
+		# Clicking into the editor text closes it
+		window.pageview.textview.emit('focus-in-event', Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE))
+		self.assertIsNone(ext._popover)
