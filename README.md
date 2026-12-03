@@ -55,6 +55,14 @@ TODO: add screenshots
   an empty one.
 - Preference **Hide the footnotes section in the editor** (default on):
   the pane then is the only view on the notes.
+- Preference **Title of the footnotes section** (default "Footnotes").
+- Preference **List the footnotes section in the Table of Contents**
+  (default off): the section starts with a level 2 heading instead of a
+  bold title. Like Wikipedia's "Notes", that is one ToC entry, with no
+  entry per note. A hidden section keeps its heading visible, so the
+  ToC entry leads somewhere.
+- Changing title or ToC listing rewrites the section of the open page
+  at once; other pages follow on their next save after an edit.
 
 Balloon and pane edits go straight to the page, so `Ctrl+Z` in the
 editor undoes them too. Inside balloon and pane, zim's shortcuts for
@@ -87,3 +95,63 @@ Headings and lists are ignored in the balloon.
 ```
 ZIM_SRC=/path/to/zim-desktop-wiki ./run_tests.py
 ```
+
+## Python environment for debugging
+
+zim needs PyGObject. Building it with pip needs the GTK and cairo
+development headers; a virtualenv on the system Python (3.10 or later)
+reuses the distribution's `python3-gi` instead:
+
+```
+sudo apt install python3-gi gir1.2-gtk-3.0   # Debian/Ubuntu, if missing
+pyenv virtualenv --system-site-packages system zim-footnotes
+pyenv activate zim-footnotes
+pip install ipython
+```
+
+In the virtualenv, start scripts with `python`: `./run_tests.py` runs
+`/usr/bin/python3`, outside the virtualenv.
+
+`PYTHONBREAKPOINT=IPython.core.debugger.set_trace` makes `breakpoint()`
+open IPython's debugger (`ipdb>`, with completion and colors) instead of
+plain pdb. `c` continues, `n` next line, `s` step in, `p expr` prints.
+
+## Breakpoint in the plugin, zim in IPython
+
+Run zim from source on a scratch config and notebook, so your installed
+zim, its settings and your notebooks stay untouched. Once:
+
+```
+mkdir -p /tmp/zim-dev/data/zim/plugins /tmp/zim-dev/notebook
+ln -sf "$PWD/footnotes.py" /tmp/zim-dev/data/zim/plugins/
+```
+
+Put `breakpoint()` where to stop, e.g. at the top of `insert_footnote()`,
+then:
+
+```
+XDG_CONFIG_HOME=/tmp/zim-dev/config XDG_DATA_HOME=/tmp/zim-dev/data \
+XDG_CACHE_HOME=/tmp/zim-dev/cache \
+PYTHONBREAKPOINT=IPython.core.debugger.set_trace ipython
+
+In [1]: %run /path/to/zim-desktop-wiki/zim.py --standalone /tmp/zim-dev/notebook
+```
+
+`--standalone` starts a new zim process instead of handing over to a
+running zim. The first time, enable "Footnotes" in Edit > Preferences >
+Plugins. Trigger the code (Insert > Footnote): zim freezes and the
+`ipdb>` prompt shows in the terminal; `c` gives zim back. zim reads
+`footnotes.py` once per process: after editing it, quit zim and IPython
+and start again.
+
+## Breakpoint in a test
+
+Put `breakpoint()` in a test of `test_footnotes.py`, or in plugin code a
+test calls, then:
+
+```
+ZIM_SRC=/path/to/zim-desktop-wiki \
+PYTHONBREAKPOINT=IPython.core.debugger.set_trace python run_tests.py
+```
+
+The run stops at `ipdb>` in that test; `c` goes on with the other tests.

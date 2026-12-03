@@ -59,6 +59,12 @@ from zim.gui.widgets import BOTTOM_PANE, PANE_POSITIONS, WindowSidePaneWidget, S
 #   page body  ── ref: anchor "fnref-N" + superscript link to "#fn-N"
 #   section    ── line starting with anchor "footnotes"; not a heading,
 #                 so the Table of Contents plugin ignores it
+#   header     ── configurable title, bold as above, or listed in the
+#                 Table of Contents: anchor alone on a line, then a level 2
+#                 heading (zim drops headings holding an anchor on save):
+#
+#                   {{id: footnotes}}
+#                   ===== Footnotes =====
 #   note       ── anchor "fn-N" + superscript backlink to "#fnref-N" + body
 #
 # A note cited more than once, Wikipedia style: every citation shows the
@@ -74,7 +80,8 @@ from zim.gui.widgets import BOTTOM_PANE, PANE_POSITIONS, WindowSidePaneWidget, S
 REF_PREFIX = 'fnref-'
 NOTE_PREFIX = 'fn-'
 SECTION_ANCHOR = 'footnotes'
-SECTION_MARKER = '{{id: footnotes}}**Footnotes**\n'
+DEFAULT_TITLE = _('Footnotes') # T: default title of the footnotes section
+HEADING_MARKS = '=====' # zim level 2 heading
 WIKI = 'wiki'
 HIDDEN_TAG = 'zim-footnotes-hidden'
 NEW_LABEL = 'new' # placeholder label until renumbering
@@ -92,6 +99,12 @@ class Section(Enum):
 	'''Visibility of the footnotes section in the editor'''
 	SHOWN = 1
 	HIDDEN = 2
+
+
+class Toc(Enum):
+	'''Whether the section header is a heading in the Table of Contents'''
+	UNLISTED = 1
+	LISTED = 2
 
 
 # Offsets, not iters: iters die on every buffer change
@@ -162,6 +175,13 @@ def _note_markup(label, body, backlinks):
 	return '{{id: %s}}' % note_anchor(label) + head + (' ' + body if body else '') + '\n'
 
 
+def _header_markup(title, toc):
+	'''Section header: bold title, or anchor line + heading for the ToC'''
+	if toc == Toc.LISTED:
+		return '{{id: %s}}\n%s %s %s\n' % (SECTION_ANCHOR, HEADING_MARKS, title, HEADING_MARKS)
+	return '{{id: %s}}**%s**\n' % (SECTION_ANCHOR, title)
+
+
 def _parse(text):
 	return get_format(WIKI).Parser().parse(text)
 
@@ -179,8 +199,17 @@ class FootnoteModel(object):
 	reverts it completely.
 	'''
 
-	def __init__(self, buffer):
+	def __init__(self, buffer, title=DEFAULT_TITLE, toc=Toc.UNLISTED):
 		self._buffer = buffer
+		self._title = title
+		self._toc = toc
+
+	def set_header(self, title, toc):
+		'''Title and L{Toc} listing for headers written from now on, see
+		L{update_header()}
+		'''
+		self._title = title
+		self._toc = toc
 
 	@property
 	def buffer(self):
@@ -300,12 +329,34 @@ class FootnoteModel(object):
 		start, end = buffer.get_bounds()
 		buffer.remove_tag(tag, start, end)
 
-		# From a line start to the buffer end: whole lines only
-		section_start = self._section_start()
-		if section == Section.HIDDEN and section_start is not None:
-			buffer.apply_tag(tag, section_start, buffer.get_end_iter())
+		# Offsets: applying a tag invalidates iters
+		for start, end in self._hidden_ranges(section):
+			buffer.apply_tag(tag, buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
 
 		self._sync_widgets(tag)
+
+	def _hidden_ranges(self, section):
+		'''(start, end) offsets to hide, from line starts to line starts or
+		the buffer end: whole lines only.
+
+		Bold header: the section, when hidden. ToC heading: the anchor
+		line always; the notes when hidden; never the heading, so the
+		ToC entry leads somewhere.
+		'''
+		line = self._section_line()
+		if line is None:
+			return []
+
+		buffer = self._buffer
+		start = buffer.get_iter_at_line(line).get_offset()
+		end = buffer.get_end_iter().get_offset()
+		if self._heading_line(line) is None:
+			return [(start, end)] if section == Section.HIDDEN else []
+
+		ranges = [(start, buffer.get_iter_at_line(line + 1).get_offset())]
+		if section == Section.HIDDEN:
+			ranges.append((self._notes_region_start().get_offset(), end))
+		return ranges
 
 	def unstyle(self):
 		'''Undo L{restyle()}'''
@@ -417,6 +468,16 @@ class FootnoteModel(object):
 			if text:
 				self._insert_markup(offset, text)
 
+	def update_header(self):
+		'''Rewrite the section header to the title and ToC listing of
+		L{set_header()}; does nothing if it matches
+		'''
+		if self._header_ok():
+			return
+
+		with self._edit():
+			self._update_header()
+
 	def prune(self):
 		'''Repair before saving: drop notes of references the user
 		deleted and leftover anchors, renumber, keep anchors savable.
@@ -440,6 +501,8 @@ class FootnoteModel(object):
 			self._separate_anchors()
 			if orphans or strays:
 				self._drop_empty_section()
+			if not self._header_ok():
+				self._update_header()
 
 	def renumber(self):
 		'''Number footnotes 1..N in order of appearance and sort the notes
@@ -520,11 +583,37 @@ class FootnoteModel(object):
 
 		return self._buffer.get_iter_at_line(line)
 
+	def _heading_line(self, line):
+		'''Line of the ToC heading under section anchor line C{line}, or
+		C{None} for a bold header on C{line} itself
+		'''
+		buffer = self._buffer
+		iter = buffer.get_iter_at_line(line)
+		iter.forward_char() # anchor
+		if not iter.ends_line() or line + 1 >= buffer.get_line_count():
+			return None
+
+		level, text = buffer.get_heading(line + 1)
+		return line + 1 if level is not None else None
+
+	def _header_ok(self):
+		'''Whether the section header, if any, matches L{set_header()}'''
+		start = self._section_start()
+		if start is None:
+			return True
+
+		tree = self._buffer.get_parsetree((start, self._notes_region_start()))
+		return _dump(tree) == _header_markup(self._title, self._toc)
+
 	def _notes_region_start(self):
-		'''Iter at the first line below the section heading'''
+		'''Iter at the first line below the section header'''
 		line = self._section_line()
 		if line is None:
 			return None
+
+		heading = self._heading_line(line)
+		if heading is not None:
+			line = heading
 
 		iter = self._buffer.get_iter_at_line(line)
 		if not iter.forward_line():
@@ -679,8 +768,18 @@ class FootnoteModel(object):
 			if not end.starts_line():
 				text += '\n'
 			text += '\n'
-		text += SECTION_MARKER
+		text += _header_markup(self._title, self._toc)
 		buffer.insert_parsetree(end, _parse(text))
+
+	def _update_header(self):
+		'''Replace the section header lines by the configured header'''
+		start = self._section_start()
+		if start is None:
+			return
+
+		offset = start.get_offset()
+		self._buffer.delete(start, self._notes_region_start())
+		self._insert_markup(offset, _header_markup(self._title, self._toc))
 
 	def _write_notes(self, notes, new_notes):
 		'''Replace all note chunks with C{new_notes}, keep the preamble'''
@@ -1023,6 +1122,8 @@ class FootnotesPane(Gtk.Stack, WindowSidePaneWidget):
 
 PANE_PREF = 'pane'
 HIDE_PREF = 'hide_section'
+TITLE_PREF = 'title'
+TOC_PREF = 'toc'
 _UNSYNCED = object() # copy never loaded, differs from any text or None
 
 
@@ -1044,6 +1145,10 @@ the note; a side pane lists all notes of the page.
 		(PANE_PREF, 'choice', _('Position in the window'), BOTTOM_PANE, PANE_POSITIONS),
 			# T: option for plugin preferences
 		(HIDE_PREF, 'bool', _('Hide the footnotes section in the editor'), True),
+			# T: option for plugin preferences
+		(TITLE_PREF, 'string', _('Title of the footnotes section'), DEFAULT_TITLE),
+			# T: option for plugin preferences
+		(TOC_PREF, 'bool', _('List the footnotes section in the Table of Contents'), False),
 			# T: option for plugin preferences
 	)
 
@@ -1149,7 +1254,8 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 	def _attach(self, buffer):
 		self._detach()
-		self._model = FootnoteModel(buffer)
+		title, toc = self._header()
+		self._model = FootnoteModel(buffer, title, toc)
 		self._buffer_handlers = (
 			buffer.connect('changed', lambda b: self._schedule_refresh()),
 			buffer.connect_after('mark-set', self.on_mark_set),
@@ -1269,8 +1375,28 @@ class FootnotesPageViewExtension(PageViewExtension):
 	def on_textbuffer_changed(self, pageview, old, new):
 		self._attach(new)
 
+	def _header(self):
+		'''(title, L{Toc}) from the preferences; blank title: the default'''
+		preferences = self.plugin.preferences
+		title = (preferences[TITLE_PREF] or '').strip() or DEFAULT_TITLE
+		toc = Toc.LISTED if preferences[TOC_PREF] else Toc.UNLISTED
+		return title, toc
+
 	def on_preferences_changed(self, preferences):
-		self._refresh()
+		# Header title and ToC listing: the open page follows at once, other
+		# pages on their next save
+		model = self._model
+		if model is None:
+			return
+
+		model.set_header(*self._header())
+		if not self.pageview.readonly:
+			model.update_header()
+		model.restyle(self._section_mode())
+
+		# Pane and balloon on idle, like after edits: reloading the pane
+		# before GTK handled a balloon edit hangs in GTK
+		self._schedule_refresh()
 
 	def on_readonly_changed(self, pageview, readonly):
 		self.pane.view.set_editable(not readonly)

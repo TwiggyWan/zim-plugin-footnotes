@@ -6,7 +6,7 @@ from tests.pageview import setUpPageView
 
 from zim.formats import get_format
 
-from zim.plugins.footnotes import FootnoteModel, Section, HIDDEN_TAG, label_from_href
+from zim.plugins.footnotes import FootnoteModel, Section, Toc, HIDDEN_TAG, label_from_href
 
 
 # strings to generate the test cases
@@ -49,6 +49,16 @@ First claim{{id: fnref-1}}^{[[#fn-1|1]]} and second claim{{id: fnref-1-2}}^{[[#f
 
 # Citation 1 copy-pasted after "second claim", before any refresh
 PASTED_TWICE = ONE_FOOTNOTE.replace('second claim.', 'second claim{{id: fnref-1}}^{[[#fn-1|1]]}.')
+
+# Section headers: bold title (default), or a heading listed in the ToC
+# on a line of its own after the anchor
+BOLD_HEADER = '{{id: footnotes}}**Footnotes**\n'
+TOC_HEADER = '{{id: footnotes}}\n===== Footnotes =====\n'
+
+
+def with_header(text, header):
+	'''C{text} with its section header replaced by C{header}'''
+	return text.replace(BOLD_HEADER, header)
 
 RULE_IN_NOTE =TWO_FOOTNOTES + '--------------------\n' # rule line ends note 2
 
@@ -261,6 +271,81 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 		self.assertEqual(get_headings(buffer, True), [])
 
+	def setUpTocModel(self, text):
+		model, buffer = self.setUpModel(with_header(text, TOC_HEADER))
+		model.set_header('Footnotes', Toc.LISTED)
+		return model, buffer
+
+	def testTocInsertCreatesHeading(self):
+		model, buffer = self.setUpModel(PAGE)
+		model.set_header('Footnotes', Toc.LISTED)
+
+		model.insert(buffer.get_iter_at_offset(len('First claim')))
+
+		self.assertEqual(dump(buffer), with_header(ONE_FOOTNOTE, TOC_HEADER).replace(' Note **one**', ''))
+
+	def testTocOneHeading(self):
+		# Wikipedia style: one entry for the section, none per note
+		from zim.plugins.tableofcontents import get_headings
+		model, buffer = self.setUpTocModel(TWO_FOOTNOTES)
+
+		headings = [(level, text) for level, text, line, children in get_headings(buffer, True)]
+		self.assertEqual(headings, [(2, 'Footnotes')])
+
+	def testTocRead(self):
+		model, buffer = self.setUpTocModel(TWO_FOOTNOTES)
+
+		self.assertEqual(model.labels(), ['1', '2'])
+		self.assertEqual(model.note_labels(), ['1', '2'])
+		self.assertEqual(model.notes_text(), TWO_FOOTNOTES.split(BOLD_HEADER)[1])
+
+	def testTocNoop(self):
+		model, buffer = self.setUpTocModel(TWO_FOOTNOTES)
+		buffer.set_modified(False)
+
+		model.prune()
+
+		self.assertFalse(buffer.get_modified())
+
+	def testTocDeleteLast(self):
+		model, buffer = self.setUpTocModel(ONE_FOOTNOTE)
+
+		model.delete('1')
+
+		self.assertEqual(dump(buffer), PAGE)
+
+	def testTocHeadingStaysVisible(self):
+		# The ToC entry must lead somewhere: only anchor line and notes hide
+		model, buffer = self.setUpTocModel(ONE_FOOTNOTE)
+		tag = buffer.get_tag_table().lookup
+		hidden = lambda: [buffer.get_iter_at_line(line).has_tag(tag(HIDDEN_TAG)) for line in (2, 3, 4)]
+			# anchor, heading, note
+
+		model.restyle(Section.HIDDEN)
+		self.assertEqual(hidden(), [True, False, True])
+
+		model.restyle(Section.SHOWN)
+		self.assertEqual(hidden(), [True, False, False])
+
+	def testUpdateHeader(self):
+		model, buffer = self.setUpModel(TWO_FOOTNOTES)
+
+		model.set_header('Notes', Toc.LISTED)
+		model.update_header()
+		self.assertEqual(dump(buffer), with_header(TWO_FOOTNOTES, '{{id: footnotes}}\n===== Notes =====\n'))
+
+		model.set_header('Notes', Toc.UNLISTED)
+		model.update_header()
+		self.assertEqual(dump(buffer), with_header(TWO_FOOTNOTES, '{{id: footnotes}}**Notes**\n'))
+
+	def testPruneUpdatesHeader(self):
+		model, buffer = self.setUpModel(TWO_FOOTNOTES)
+		model.set_header('Notes', Toc.UNLISTED)
+
+		model.prune()
+
+		self.assertEqual(dump(buffer), with_header(TWO_FOOTNOTES, '{{id: footnotes}}**Notes**\n'))
+
 	def assertRoundTrip(self, buffer, labels):
 		# What zim saves must load back with the same footnotes
 		model, reloaded = self.setUpModel(dump(buffer))
@@ -343,7 +428,7 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 
 		self.assertFalse(buffer.get_modified())
 
-	def testInsertBeforeRepeatCitation(self):
+	def testInsertBeforeRepeat(self):
 		model, buffer = self.setUpModel(CITED_TWICE)
 
 		model.insert(buffer.get_iter_at_offset(len('First')))
@@ -356,21 +441,21 @@ First{{id: fnref-1}}^{[[#fn-1|1]]} claim{{id: fnref-2}}^{[[#fn-2|2]]} and second
 {{id: fn-2}}^{2 [[#fnref-2|a]] [[#fnref-2-2|b]]} Note **one**
 ''')
 
-	def testPruneDeletedSecondCitation(self):
+	def testPruneSecondCitation(self):
 		model, buffer = self.setUpModel(CITED_TWICE.replace('{{id: fnref-1-2}}^{[[#fn-1|1]]}', ''))
 
 		model.prune()
 
 		self.assertEqual(dump(buffer), ONE_FOOTNOTE)
 
-	def testPruneDeletedFirstCitation(self):
+	def testPruneFirstCitation(self):
 		model, buffer = self.setUpModel(CITED_TWICE.replace('{{id: fnref-1}}^{[[#fn-1|1]]}', ''))
 
 		model.prune()
 
 		self.assertEqual(dump(buffer), ONE_FOOTNOTE_SECOND.replace('Note two', 'Note **one**'))
 
-	def testDeleteRemovesAllCitations(self):
+	def testDeleteAllCitations(self):
 		model, buffer = self.setUpModel(CITED_TWICE)
 
 		model.delete('1')
@@ -384,7 +469,7 @@ from tests.mainwindow import setUpMainWindow
 
 from zim.plugins import PluginManager, find_extension
 
-from zim.plugins.footnotes import FootnotesPageViewExtension, HIDE_PREF
+from zim.plugins.footnotes import FootnotesPageViewExtension, HIDE_PREF, TITLE_PREF, TOC_PREF
 
 
 def press(view, keyval, state):
@@ -415,6 +500,8 @@ class TestExtension(tests.TestCase):
 
 	def setUpWindow(self, text):
 		self.plugin = PluginManager.load_plugin('footnotes')
+		self.plugin.preferences[TITLE_PREF] = 'Footnotes'
+		self.plugin.preferences[TOC_PREF] = False
 		notebook = self.setUpNotebook(content={'Test': text})
 		window = setUpMainWindow(notebook)
 		ext = find_extension(window.pageview, FootnotesPageViewExtension)
@@ -510,7 +597,7 @@ class TestExtension(tests.TestCase):
 		cursor.backward_char()
 		self.assertEqual(ext._model.label_at(cursor), '2')
 
-	def testBacklinkJumpsToItsCitation(self):
+	def testBacklinkPerCitation(self):
 		window, ext, buffer = self.setUpWindow(CITED_TWICE)
 		first_end = len('First claim') + 2 # anchor + "1"
 		second_end = first_end + len(' and second claim') + 2
@@ -521,7 +608,7 @@ class TestExtension(tests.TestCase):
 		ext.on_note_link_clicked(ext.pane.view, {'href': '#fnref-1'})
 		self.assertEqual(buffer.get_insert_iter().get_offset(), first_end)
 
-	def testPasteCitationRefreshesNotes(self):
+	def testPasteCitesNoteAgain(self):
 		# Copy-paste of a reference cites the same note again; the notes
 		# update at once, in the same undo step as the paste
 		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)
@@ -540,6 +627,31 @@ class TestExtension(tests.TestCase):
 
 		buffer.undostack.redo()
 		self.assertEqual(dump(buffer), CITED_TWICE)
+
+	def testHeaderPreferences(self):
+		# Title and ToC listing apply to the open page at once
+		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)
+
+		self.plugin.preferences[TITLE_PREF] = 'Notes'
+		self.assertEqual(dump(buffer), with_header(ONE_FOOTNOTE, '{{id: footnotes}}**Notes**\n'))
+
+		self.plugin.preferences[TOC_PREF] = True
+		self.assertEqual(dump(buffer), with_header(ONE_FOOTNOTE, '{{id: footnotes}}\n===== Notes =====\n'))
+
+		self.plugin.preferences[TITLE_PREF] = '  ' # blank: default title
+		self.assertEqual(dump(buffer), with_header(ONE_FOOTNOTE, TOC_HEADER))
+
+		self.plugin.preferences[TOC_PREF] = False
+
+	def testTitleAfterBalloonEdit(self):
+		# Regression: reloading the pane synchronously here hung in GTK
+		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)
+		ext.show_note('1')
+		user_type(ext._popover.view.get_buffer(), 'x')
+
+		self.plugin.preferences[TITLE_PREF] = 'Notes'
+
+		self.assertIn('{{id: footnotes}}**Notes**', dump(buffer))
 
 	def testHideSectionPreference(self):
 		window, ext, buffer = self.setUpWindow(ONE_FOOTNOTE)
