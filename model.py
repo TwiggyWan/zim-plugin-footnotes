@@ -195,11 +195,14 @@ class FootnoteModel(object):
 		return _dump(self._buffer.get_parsetree((start, end)))
 
 	def restyle(self, section):
-		'''Hide footnote anchors (pilcrow icons) and, when C{section} is
-		L{Section.HIDDEN}, the whole footnotes section.
+		'''Hide the footnotes section when C{section} is L{Section.HIDDEN}
 
 		Uses a plain TextTag: zim neither saves nor undoes tags without
 		a "zim_tag" attribute, so the page source is never affected.
+
+		Only whole lines are hidden. GTK3 aborts ("Byte index N is off the
+		end of the line") on lines that are partly invisible, so anchor
+		icons next to references stay visible.
 		'''
 		buffer = self._buffer
 		tag = buffer.get_tag_table().lookup(HIDDEN_TAG)
@@ -208,8 +211,13 @@ class FootnoteModel(object):
 
 		start, end = buffer.get_bounds()
 		buffer.remove_tag(tag, start, end)
-		for start, end in self._hidden_ranges(section):
-			buffer.apply_tag(tag, start, end)
+
+		# From a line start to the buffer end: whole lines only
+		section_start = self._section_start()
+		if section == Section.HIDDEN and section_start is not None:
+			buffer.apply_tag(tag, section_start, buffer.get_end_iter())
+
+		self._sync_widgets(tag)
 
 	def unstyle(self):
 		'''Undo L{restyle()}'''
@@ -220,26 +228,16 @@ class FootnoteModel(object):
 
 		start, end = buffer.get_bounds()
 		buffer.remove_tag(tag, start, end)
+		self._sync_widgets(tag)
 
-	def _hidden_ranges(self, section):
-		'''Iter pairs to hide: all footnote anchors, plus the section
-		(rule, heading and notes) when C{section} is L{Section.HIDDEN}
+	def _sync_widgets(self, tag):
+		'''Embedded widgets (e.g. the horizontal rule) ignore the invisible
+		tag: hide those whose anchor is hidden, show the others
 		'''
-		ranges = []
-		start, end = self._buffer.get_bounds()
-		for iter, name in self._buffer.iter_anchors_for_range(start, end):
-			if not (_REF_ANCHOR_RE.match(name) or _NOTE_ANCHOR_RE.match(name)):
-				continue
-
-			bound = iter.copy()
-			bound.forward_char()
-			ranges.append((iter, bound))
-
-		section_start = self._section_start()
-		if section == Section.HIDDEN and section_start is not None:
-			ranges.append((section_start, self._buffer.get_end_iter()))
-
-		return ranges
+		for iter, anchor in self._buffer.list_objectanchors():
+			visible = not iter.has_tag(tag)
+			for widget in anchor.get_widgets():
+				widget.set_visible(visible)
 
 	def visible_end(self):
 		'''Last iter before the hidden section, else C{None}'''

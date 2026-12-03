@@ -32,8 +32,7 @@ named "Footnotes" at any level works.
   without reference are kept at the end; references without note get
   an empty one.
 - Preference **Hide the footnotes section in the editor** (default on):
-  the pane then is the only view on the notes. Anchor icons of
-  references and notes are always hidden.
+  the pane then is the only view on the notes.
 
 Balloon and pane edits go straight to the page, so `Ctrl+Z` in the
 editor undoes them too. Inside balloon and pane, zim's shortcuts for
@@ -53,6 +52,9 @@ Should work with zim >= 0.76.3
 
 ## Limitations
 
+- Anchor icons (¶) stay visible next to references and notes. Hiding
+  part of a line makes GTK3 abort ("Byte index N is off the end of the
+  line"), so only whole lines (the section) are hidden.
 - introt suggested the pane be a second view on the same text buffer,
   hiding the inverse part. GTK text tags apply to every view of a
   buffer, so per-view hiding is impossible; the pane is a synced copy.

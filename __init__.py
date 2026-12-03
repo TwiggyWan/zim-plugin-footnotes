@@ -10,8 +10,8 @@
 # as the view on it, and its backlinks scroll the editor to the text.
 #
 #   ┌──────────── PageView (editor) ────────────┐
-#   │ claim¹ ...                                │◀── restyle(): hide anchors
-#   │   └─ click ─▶ NotePopover (one note)      │    and, optionally, section
+#   │ claim¶¹ ...                               │◀── restyle(): optionally
+#   │   └─ click ─▶ NotePopover (one note)      │    hide the section
 #   ├──────────── FootnotesPane ────────────────┤
 #   │ ¹ note text   ── click "¹" ─▶ scroll up   │
 #   └───────────────────────────────────────────┘
@@ -237,7 +237,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 		self._pane_text = text
 		self.pane.load(self._model.notes_tree())
-		self._restyle_view(self.pane.view)
 
 	def on_pane_edited(self, view):
 		if self._model is None:
@@ -245,7 +244,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 		self._model.set_notes_tree(view.get_tree())
 		self._pane_text = self._model.notes_text() # no reload of own edit
-		self._restyle_view(view)
 
 	def on_note_link_clicked(self, view, link):
 		'''Backlinks jump to the reference, other links open as usual'''
@@ -267,11 +265,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._model.buffer.place_cursor(bounds[1])
 		self.pageview.scroll_cursor_on_screen()
 		self.pageview.textview.grab_focus()
-
-	@staticmethod
-	def _restyle_view(view):
-		# Hide pilcrow icons of note anchors in the copy as well
-		FootnoteModel(view.get_buffer()).restyle(Section.SHOWN)
 
 	#endregion
 
@@ -305,7 +298,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 		self._popover = popover
 		self._popover_text = model.body_text(label)
 		popover.view.load(model.body_tree(label))
-		self._restyle_view(popover.view)
 
 		if self.pageview.textview.get_realized(): # not in headless tests
 			popover.point_to(bounds[0])
@@ -339,7 +331,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 		self._popover_text = text
 		popover.view.load(self._model.body_tree(popover.label))
-		self._restyle_view(popover.view)
 
 	def on_popover_edited(self, view):
 		popover = self._popover
@@ -348,7 +339,6 @@ class FootnotesPageViewExtension(PageViewExtension):
 
 		self._model.set_body(popover.label, view.get_tree())
 		self._popover_text = self._model.body_text(popover.label)
-		self._restyle_view(view)
 
 	def on_delete_note(self, popover):
 		label = popover.label

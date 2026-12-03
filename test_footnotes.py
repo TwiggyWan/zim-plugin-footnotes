@@ -202,20 +202,36 @@ First claim and second claim{{id: fnref-1}}^{[[#fn-1|1]]}.
 		body_end = buffer.get_iter_at_line(1) # blank line before the rule
 		self.assertFalse(body_end.has_tag(tag()))
 		self.assertTrue(buffer.get_iter_at_line(2).has_tag(tag()))
-		self.assertTrue(buffer.get_iter_at_offset(len('First claim')).has_tag(tag()))
 		self.assertEqual(model.visible_end().get_offset(), body_end.get_offset())
 
 		model.restyle(Section.SHOWN)
 
 		self.assertFalse(buffer.get_iter_at_line(2).has_tag(tag()))
-		self.assertTrue(buffer.get_iter_at_offset(len('First claim')).has_tag(tag()))
 
 		# Presentation only: no save, no undo
 		self.assertFalse(buffer.get_modified())
 		self.assertEqual(dump(buffer), ONE_NOTE)
 
+		model.restyle(Section.HIDDEN)
 		model.unstyle()
-		self.assertFalse(buffer.get_iter_at_offset(len('First claim')).has_tag(tag()))
+		self.assertFalse(buffer.get_iter_at_line(2).has_tag(tag()))
+
+	def testRestyleHidesWholeLinesOnly(self):
+		# GTK3 aborts with "Byte index N is off the end of the line" when
+		# a line is partly invisible (e.g. a hidden anchor icon mid-line)
+		model, buffer = self.setUpModel(ONE_NOTE)
+
+		for section in (Section.HIDDEN, Section.SHOWN):
+			model.restyle(section)
+			tag = buffer.get_tag_table().lookup(HIDDEN_TAG)
+			for line in range(buffer.get_line_count()):
+				iter = buffer.get_iter_at_line(line)
+				hidden = set()
+				while True:
+					hidden.add(iter.has_tag(tag))
+					if iter.ends_line() or not iter.forward_char():
+						break
+				self.assertEqual(len(hidden), 1, 'line %i partly hidden (%s)' % (line, section))
 
 
 from tests.mainwindow import setUpMainWindow
@@ -352,12 +368,12 @@ class TestExtension(tests.TestCase):
 	def testRemovePluginUnstyles(self):
 		window, ext, buffer = self.setUpWindow(ONE_NOTE)
 		tag = buffer.get_tag_table().lookup('zim-footnotes-hidden')
-		anchor = buffer.get_iter_at_offset(len('First claim'))
-		self.assertTrue(anchor.has_tag(tag))
+		section = buffer.get_iter_at_line(2)
+		self.assertTrue(section.has_tag(tag))
 
 		PluginManager.remove_plugin('footnotes')
 
-		self.assertFalse(anchor.has_tag(tag))
+		self.assertFalse(section.has_tag(tag))
 		with self.assertRaises(ValueError):
 			find_extension(window.pageview, FootnotesPageViewExtension)
 
@@ -380,3 +396,24 @@ class TestExtension(tests.TestCase):
 
 		self.assertTrue(press(view, Gdk.KEY_Z, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK))
 		self.assertEqual(ext._model.body_text('2'), 'Note **two**')
+
+	def testHiddenSectionHidesRuleWidget(self):
+		# The rule is a child widget; the invisible tag alone leaves it drawn
+		window, ext, buffer = self.setUpWindow(ONE_NOTE)
+		anchor = buffer.get_iter_at_line(2).get_child_anchor()
+		widgets = anchor.get_widgets()
+		self.assertEqual(len(widgets), 1)
+
+		window.show_all() # zim does this after loading the page
+		self.assertFalse(widgets[0].get_visible())
+
+		self.plugin.preferences[HIDE_PREF] = False
+		self.assertTrue(widgets[0].get_visible())
+
+		self.plugin.preferences[HIDE_PREF] = True
+		window.show_all()
+		self.assertFalse(widgets[0].get_visible())
+
+		PluginManager.remove_plugin('footnotes')
+		window.show_all()
+		self.assertTrue(widgets[0].get_visible())
