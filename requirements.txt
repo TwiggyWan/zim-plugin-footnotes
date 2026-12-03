@@ -1,0 +1,5 @@
+# Development tools, see CONTRIBUTING.md. zim itself needs PyGObject:
+# use the system's python3-gi (virtualenv with --system-site-packages).
+black
+coverage
+ipython
