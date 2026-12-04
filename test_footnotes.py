@@ -453,6 +453,7 @@ from zim.plugins import PluginManager, find_extension
 
 from zim.plugins.footnotes import (
     FootnotesPageViewExtension,
+    HIGHLIGHT_TAG,
     HIDE_PREF,
     TITLE_PREF,
     TOC_PREF,
@@ -730,6 +731,29 @@ class TestExtension(tests.TestCase):
         click(ext.pane.view)
 
         self.assertEqual(ext._popover.label, "2")
+
+    def testPaneHighlightsOpenNote(self):
+        # Like the ToC pane its heading: the pane highlights the note open
+        # in the balloon, also after a reload, until the balloon closes
+        window, ext, buffer = self.setUpWindow(TWO_FOOTNOTES)
+
+        def highlighted():
+            pane = ext.pane.view.get_buffer()
+            tag = pane.get_tag_table().lookup(HIGHLIGHT_TAG)
+            lines = range(pane.get_line_count())
+            return [n for n in lines if tag and pane.get_iter_at_line(n).has_tag(tag)]
+
+        self.assertEqual(highlighted(), [])
+
+        window.pageview.activate_link("#fn-2")
+        self.assertEqual(highlighted(), [1])
+
+        user_type(ext._popover.view.get_buffer(), " tail")  # pane reloads
+        tests.gtk_process_events()
+        self.assertEqual(highlighted(), [1])
+
+        ext.close_note()
+        self.assertEqual(highlighted(), [])
 
     def testBacklinkPerCitation(self):
         # A note's number or letter in the pane opens the balloon at its

@@ -49,7 +49,8 @@ TODO: add screenshots
   its note.
 - **Footnotes pane** (bottom by default): all notes of the page,
   read-only. Clicking a note opens its balloon at its first reference;
-  clicking its number, or one of its letters, at that reference.
+  clicking its number, or one of its letters, at that reference. Like
+  the ToC pane, the pane highlights the note open in the balloon.
 - **Edit > Renumber Footnotes**: renumbers after manual edits. Notes
   without reference are kept at the end; references without note get
   an empty one.

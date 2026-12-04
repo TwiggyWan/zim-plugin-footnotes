@@ -979,6 +979,9 @@ CLOSE_ICON = "window-close-symbolic"
 DELETE_ICON = "user-trash-symbolic"  # not a cross: that reads as "close"
 EMPTY_CHILD = "placeholder"  # FootnotesPane stack children
 NOTES_CHILD = "notes"
+HIGHLIGHT_TAG = "zim-footnotes-highlight"
+SELECTED_BG = "theme_selected_bg_color"  # GTK theme colors, as in the ToC pane
+SELECTED_FG = "theme_selected_fg_color"
 
 # Signals of the widgets below
 EDITED = "edited"
@@ -1084,18 +1087,6 @@ class MirrorView(TextView):
     def get_styles(self):
         """Style names at the cursor, as for C{textstyle-changed}"""
         return self.get_buffer().get_format_tags_by_name()
-
-    def scroll_to_anchor(self, name):
-        buffer = self.get_buffer()
-        iter = buffer.find_anchor(name)
-        if iter is None:
-            return
-
-        # A mark, not an iter: right after load() lines have no height yet
-        buffer.place_cursor(iter)
-        self.scroll_to_mark(
-            buffer.get_insert(), 0.0, True, 0.0, 0.0
-        )  # no margin, align top-left
 
 
 class NotePopover(Gtk.Popover):
@@ -1234,6 +1225,7 @@ class FootnotesPane(Gtk.Stack, WindowSidePaneWidget):
         self.view.set_editable(False)
         self.view.set_cursor_visible(False)
         self.view.connect("button-release-event", self._on_click)
+        self._highlighted = None  # anchor of the highlighted note
 
         placeholder = StatusPage(None, _("No footnotes"))  # T: placeholder in side pane
         placeholder.show_all()
@@ -1252,7 +1244,52 @@ class FootnotesPane(Gtk.Stack, WindowSidePaneWidget):
             return
 
         self.view.load(tree)
+        self._apply_highlight()
         self.set_visible_child_name(NOTES_CHILD)
+
+    def highlight(self, anchor):
+        """Highlight the note starting at C{anchor}, like the ToC pane its
+        heading, and scroll to it; C{None} clears
+        """
+        self._highlighted = anchor
+        self._apply_highlight()
+
+        buffer = self.view.get_buffer()
+        iter = buffer.find_anchor(anchor) if anchor is not None else None
+        if iter is None:
+            return
+
+        # A mark, not an iter: right after load() lines have no height yet
+        buffer.place_cursor(iter)
+        self.view.scroll_to_mark(
+            buffer.get_insert(), 0.0, True, 0.0, 0.0
+        )  # align top-left
+
+    def _apply_highlight(self):
+        """Tag the highlighted note: its anchor line up to the next line
+        starting with an anchor
+        """
+        buffer = self.view.get_buffer()
+        tag = buffer.get_tag_table().lookup(HIGHLIGHT_TAG)
+        if tag is None:
+            style = self.view.get_style_context()
+            background = style.lookup_color(SELECTED_BG)[1]
+            foreground = style.lookup_color(SELECTED_FG)[1]
+            tag = buffer.create_tag(
+                HIGHLIGHT_TAG,
+                paragraph_background_rgba=background,
+                foreground_rgba=foreground,
+            )
+        buffer.remove_tag(tag, *buffer.get_bounds())
+
+        start = buffer.find_anchor(self._highlighted) if self._highlighted else None
+        if start is None:
+            return
+
+        end = start.copy()
+        while end.forward_line() and buffer.get_anchor_data(end) is None:
+            pass
+        buffer.apply_tag(tag, start, end)
 
     def _on_click(self, view, event):
         # Links handle their own clicks; a drag selects text
@@ -1741,7 +1778,7 @@ class FootnotesPageViewExtension(PageViewExtension):
             popover.point_to(bounds[0])
             popover.popup()
         popover.focus_end()
-        self.pane.view.scroll_to_anchor(note_anchor(label))
+        self.pane.highlight(note_anchor(label))
 
     def close_note(self):
         popover = self._popover
@@ -1754,6 +1791,7 @@ class FootnotesPageViewExtension(PageViewExtension):
         self._focus = _Focus.EDITOR
         popover.popdown()
         GLib.idle_add(popover.destroy)
+        self.pane.highlight(None)
 
         if self._model is not None:
             self._show_editor_style()
